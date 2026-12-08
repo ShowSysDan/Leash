@@ -6,6 +6,34 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.5.1] — 2026-12-08
+
+Shared sign-in now really is shared with the sister apps (QSYSRadio, Spot,
+WeatherSniffer, Bark Extractor, Pawblic Address, The Kennel).
+
+### Fixed
+- Signing in to another family app now signs you in to Leash. Leash used to
+  require its own `logged_in` session key, which the other apps don't write,
+  so their sessions sent you back to the login page.
+- Leash no longer falls back to its own, unshared cookie sessions when its
+  database role can't create tables in the shared schema. It checks that
+  `shared.app_sessions` exists before trying to create it, so row rights
+  (`SELECT, INSERT, UPDATE, DELETE`) are enough.
+
+### Changed
+- Leash keeps its own access decision in the session (`leash` key) and re-reads
+  the user from `shared.users` when it is missing, belongs to another user, or
+  is older than 5 minutes. Flags written by other apps are never trusted.
+- An account without `is_app_user` gets a 403 page with a Sign out button
+  instead of having its session deleted, so it stays signed in to the other
+  apps. A deleted account still ends the session everywhere.
+- If the user directory can't be read, Leash answers 503 instead of letting
+  the request through or signing the user out.
+- The login also writes the keys the other apps read (`role`, `user_role`,
+  `is_readonly`, `_role_checked_at`).
+
+---
+
 ## [1.5.0] — 2026-11-26
 
 Discovery across a wider NDI VLAN (e.g. a /21 or /20) instead of a single /24.

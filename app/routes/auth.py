@@ -94,6 +94,10 @@ def _populate_session(user: dict) -> None:
     session["username"] = user["username"]
     session["is_app_user"] = bool(user.get("is_app_user"))
     session["is_app_admin"] = bool(user.get("is_app_admin"))
+    # Keys the sister apps read (SHARED_AUTH.md): role under both names.
+    session["role"] = session["user_role"] = user.get("role") or "user"
+    session["is_readonly"] = bool(user.get("is_readonly"))
+    session["_role_checked_at"] = datetime.utcnow().timestamp()
     session["display_name"] = user.get("display_name") or user["username"]
     session["must_change_password"] = bool(user.get("must_change_password"))
     session["login_time"] = datetime.utcnow().isoformat()
@@ -101,24 +105,57 @@ def _populate_session(user: dict) -> None:
     session["ip"] = request.remote_addr
     session["user_agent_hash"] = _ua_hash()
     session["_csrf_token"] = secrets.token_hex(32)
+    session[_VERDICT_KEY] = _verdict(user)
 
 
-def _do_flag_refresh() -> None:
-    user_id = session.get("user_id")
-    if not user_id:
+# A session may have been made by a sister app (QSYSRadio, Spot, ...): it has
+# user_id but none of Leash's own keys, and its flags are that app's business.
+# Leash keeps its own verdict under session["leash"] and re-reads the user
+# when it is missing, for another user, or older than 5 minutes. A user
+# without Leash access gets a 403 and stays signed in to the other apps.
+_VERDICT_KEY = "leash"
+_RECHECK = timedelta(minutes=5)
+
+
+def _verdict(user: dict) -> dict:
+    return {
+        "uid": user["id"],
+        "at": datetime.utcnow().isoformat(),
+        "allowed": bool(user.get("is_app_user")),
+        "admin": bool(user.get("is_app_admin")),
+        "must_change_password": bool(user.get("must_change_password")),
+    }
+
+
+class _AuthDBDown(Exception):
+    pass
+
+
+def _current_verdict():
+    """Leash's verdict for the signed-in user, or None when nobody is signed in.
+    Raises _AuthDBDown when the user directory can't be read (fail closed)."""
+    uid = session.get("user_id")
+    if not uid:
+        return None
+    v = session.get(_VERDICT_KEY)
+    fresh = False
+    if isinstance(v, dict) and v.get("uid") == uid:
+        try:
+            fresh = datetime.utcnow() - datetime.fromisoformat(v.get("at", "")) < _RECHECK
+        except (TypeError, ValueError):
+            fresh = False
+    if fresh:
+        return v
+    try:
+        info = refresh_user_flags(int(uid), raise_on_error=True)
+    except Exception:
+        raise _AuthDBDown()
+    if info is None:              # account deleted: the shared session is void everywhere
         session.clear()
-        return
-
-    info = refresh_user_flags(int(user_id))
-    # Drop the session if the account vanished or lost its is_app_user flag.
-    if info is None or not info.get("is_app_user"):
-        session.clear()
-        return
-
-    session["is_app_user"] = bool(info.get("is_app_user"))
-    session["is_app_admin"] = bool(info.get("is_app_admin"))
-    session["must_change_password"] = bool(info.get("must_change_password"))
-    session["last_role_refresh"] = datetime.utcnow().isoformat()
+        return None
+    v = session[_VERDICT_KEY] = _verdict(info)
+    session["last_role_refresh"] = v["at"]
+    return v
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +165,7 @@ def _do_flag_refresh() -> None:
 def login_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        if _auth_enabled() and not session.get("logged_in"):
+        if _auth_enabled() and not session.get("user_id"):
             if request.is_json:
                 return jsonify({"error": "Authentication required"}), 401
             return _redirect_to_login()
@@ -140,7 +177,7 @@ def admin_required(f):
     """Require the is_app_admin flag; also enforces login via login_required."""
     @wraps(f)
     def _admin_check(*args, **kwargs):
-        if _auth_enabled() and not session.get("is_app_admin"):
+        if _auth_enabled() and not (g.get("current_user") or {}).get("is_app_admin"):
             if request.is_json:
                 return jsonify({"error": "Admin access required"}), 403
             flash("You need admin access to do that.", "danger")
@@ -160,32 +197,31 @@ def _register_before_request(app) -> None:
         if not _auth_enabled() or _is_public_endpoint():
             return None
 
-        if not session.get("logged_in"):
+        try:
+            verdict = _current_verdict()
+        except _AuthDBDown:
+            logger.error("auth: user directory unreachable — refusing %s", request.path)
+            if request.is_json or request.path.startswith("/api/"):
+                return jsonify({"error": "Sign-in unavailable"}), 503
+            return "Sign-in is unavailable: Leash cannot read the user directory.", 503
+        if verdict is None:
             if request.is_json:
                 return jsonify({"error": "Authentication required"}), 401
             return _redirect_to_login()
-
-        # Re-query the access flags every 5 minutes; clear the session if the
-        # user is gone or has lost the is_app_user flag.
-        last_str = session.get("last_role_refresh")
-        if last_str:
-            try:
-                if datetime.utcnow() - datetime.fromisoformat(last_str) > timedelta(minutes=5):
-                    _do_flag_refresh()
-                    if not session.get("logged_in"):
-                        if request.is_json:
-                            return jsonify({"error": "Session expired"}), 401
-                        return redirect(url_for("auth.login"))
-            except (ValueError, TypeError):
-                pass
+        if not verdict["allowed"]:
+            logger.warning("auth: %r has no Leash access (is_app_user not set)", session.get("username"))
+            msg = "Your account does not have access to Leash. Ask an administrator to enable it."
+            if request.is_json or request.path.startswith("/api/"):
+                return jsonify({"error": msg}), 403
+            return render_template("login.html", next="", denied=msg), 403
 
         g.current_user = {
             "id": session.get("user_id"),
             "username": session.get("username"),
             "display_name": session.get("display_name"),
-            "is_app_user": bool(session.get("is_app_user")),
-            "is_app_admin": bool(session.get("is_app_admin")),
-            "must_change_password": session.get("must_change_password", False),
+            "is_app_user": bool(verdict["allowed"]),
+            "is_app_admin": bool(verdict["admin"]),
+            "must_change_password": bool(verdict["must_change_password"]),
         }
 
     @app.before_request
@@ -242,7 +278,7 @@ def init_auth(app) -> None:
 
 @auth_bp.route("/login", methods=["GET"])
 def login():
-    if session.get("logged_in"):
+    if session.get("user_id"):
         return redirect(url_for("main.index"))
     if "_csrf_token" not in session:
         session["_csrf_token"] = secrets.token_hex(32)

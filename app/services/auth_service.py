@@ -42,7 +42,8 @@ def get_user_by_username(username: str) -> Optional[dict]:
     safe = schema.replace('"', '""')
     try:
         sql = text(f"""
-            SELECT id, username, password_hash, is_app_user, is_app_admin, must_change_password
+            SELECT id, username, password_hash, display_name, role, is_readonly,
+                   is_app_user, is_app_admin, must_change_password
             FROM "{safe}".users
             WHERE username = :username
             LIMIT 1
@@ -51,7 +52,7 @@ def get_user_by_username(username: str) -> Optional[dict]:
         if row is None:
             return None
         d = dict(row)
-        d.setdefault("display_name", d["username"])
+        d["display_name"] = d.get("display_name") or d["username"]
         d["is_app_user"] = bool(d.get("is_app_user"))
         d["is_app_admin"] = bool(d.get("is_app_admin"))
         d["must_change_password"] = bool(d.get("must_change_password"))
@@ -61,12 +62,14 @@ def get_user_by_username(username: str) -> Optional[dict]:
         return None
 
 
-def refresh_user_flags(user_id: int) -> Optional[dict]:
+def refresh_user_flags(user_id: int, raise_on_error: bool = False) -> Optional[dict]:
     """Re-read a user's access flags.
 
     Returns {id, is_app_user, is_app_admin, must_change_password} or None if
     the user is gone / DB unreachable. Used by the periodic session re-check so
     a revoked is_app_user / is_app_admin flag takes effect without re-login.
+    With raise_on_error, a database error is raised instead of returning None,
+    so the caller can tell "user deleted" from "directory unreachable".
     """
     from flask import current_app
     from app import db
@@ -94,6 +97,9 @@ def refresh_user_flags(user_id: int) -> Optional[dict]:
         return d
     except Exception:
         logger.exception("auth_service: failed to refresh flags for user_id=%d", user_id)
+        db.session.rollback()
+        if raise_on_error:
+            raise
         return None
 
 
