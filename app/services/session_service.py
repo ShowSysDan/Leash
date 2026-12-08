@@ -206,6 +206,16 @@ def _ensure_app_sessions_table(db, auth_schema: str) -> None:
     first wins. The CREATE is idempotent so a concurrent attempt is safe.
     """
     qschema = '"' + auth_schema.replace('"', '""') + '"'
+    # The table normally exists already (321Theater creates it). Checking first
+    # means Leash never needs CREATE rights on the shared schema: a role with
+    # only row rights used to fail here and silently fall back to cookie
+    # sessions, which are not shared with the sister apps.
+    with db.engine.connect() as conn:
+        exists = conn.execute(
+            text("SELECT to_regclass(:name)"), {"name": f"{qschema}.app_sessions"}
+        ).scalar()
+    if exists:
+        return
     ddl = text(f"""
         CREATE TABLE IF NOT EXISTS {qschema}.app_sessions (
             sid         TEXT PRIMARY KEY,

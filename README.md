@@ -4,7 +4,7 @@ Flask/Python application that centrally controls a network of **BirdDog NDI PLAY
 Replaces a QSYS Lua script as the single routing control point for up to 254 receivers on a shared subnet.
 SQLite for development, PostgreSQL-ready for production.
 
-Current version: **1.5.0**
+Current version: **1.5.1**
 
 ---
 
@@ -223,8 +223,16 @@ owns writing them):
 
 The flags are independent — there is no "admin implies user", so an
 administrator needs **both** `is_app_user` (to log in) and `is_app_admin`.
-Leash re-checks them roughly every 5 minutes and ends the session if
-`is_app_user` is revoked.
+Leash re-checks them roughly every 5 minutes. If `is_app_user` is revoked,
+Leash shows a "no access" page (with Sign out) but leaves the shared session
+alone, so the user stays signed in to the other apps.
+
+Sessions are shared with the sister apps through `<AUTH_DB_SCHEMA>.app_sessions`
+(cookie `session`): signing in to any of them signs you in to Leash, and
+signing out of any of them signs you out everywhere. Leash's database role
+needs `USAGE` on the schema, `SELECT` on `users`, and `SELECT, INSERT, UPDATE,
+DELETE` on `app_sessions`. Leash only creates `app_sessions` if it doesn't
+exist yet. Updating is `git pull` and a service restart.
 
 ---
 
