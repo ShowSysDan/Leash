@@ -21,6 +21,7 @@ from datetime import datetime
 
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
 
 from app import db
 from app.models import (
@@ -92,7 +93,7 @@ def _rows(body: dict, key: str, model) -> tuple[list | None, str | None]:
 
 def _conflict(user: dict, profile: AccessProfile | None):
     return jsonify({
-        "error": "Someone else changed this user's access in the meantime. Nothing was saved.",
+        "error": "Something changed since this page was loaded. Nothing was saved.",
         "user": _user_dict(user, profile),
     }), 409
 
@@ -164,7 +165,9 @@ def set_access(user_id: int):
     after = _summary(profile)
     try:
         db.session.commit()
-    except IntegrityError:                     # two admins set up a new user at once
+    except (IntegrityError, StaleDataError):
+        # Two admins set up a new user at once, or a granted receiver, group or
+        # layout was deleted while saving.
         db.session.rollback()
         return _conflict(user, db.session.get(AccessProfile, user_id))
     access_changed(user_id, user["username"], before, after)
@@ -176,9 +179,15 @@ def set_access(user_id: int):
 def delete_access(user_id: int):
     if user_id == access.MARKER_USER_ID:
         return _err("Unknown user", 404)
-    profile = db.get_or_404(AccessProfile, user_id)
+    profile = db.session.get(AccessProfile, user_id, with_for_update=True)
+    if profile is None:
+        return _err("Unknown user", 404)
     before, username = _summary(profile), profile.username
     db.session.delete(profile)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except StaleDataError:
+        db.session.rollback()
+        return _err("Something changed while removing. Try again.", 409)
     access_changed(user_id, username, before, "none")
     return jsonify({"deleted": user_id})

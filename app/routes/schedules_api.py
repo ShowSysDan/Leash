@@ -5,7 +5,9 @@ GET    /api/schedules                       list all
 POST   /api/schedules                       create
 GET    /api/schedules/<id>                  get one
 PUT    /api/schedules/<id>                  update; {"lift_limit": true} from a full user
-                                            stops it from following its creator's access
+                                            stops it from following its creator's access.
+                                            Send "loaded_snapshot_id" (the snapshot when the
+                                            form was opened) to get 409 if it changed since
 DELETE /api/schedules/<id>                  delete
 PATCH  /api/schedules/<id>/toggle           flip enabled flag
 DELETE /api/schedules/<id>/enforcement      end an active enforcement window early
@@ -27,7 +29,9 @@ schedules_api_bp = Blueprint("schedules_api", __name__)
 
 def _editable(sched_id: int):
     """(schedule, None), or (None, 403) when the user may see it but not change it."""
-    sched = access.fetch(ScheduledRecall, sched_id)
+    # Locked: two people changing owner and snapshot at the same moment could
+    # otherwise combine into a limited user's snapshot that runs without limits.
+    sched = access.fetch(ScheduledRecall, sched_id, lock=True)
     if not access.current().can_edit(sched):
         return None, _err("You can only change schedules you created.", 403)
     return sched, None
@@ -55,8 +59,12 @@ def _validate_days(body: dict) -> tuple[str | None, str | None]:
     return ",".join(sorted(set(days_list), key=int)), None
 
 
-def _validate_body(body: dict):
-    """Return (cleaned_data, error_string). error_string is None on success."""
+def _validate_body(body: dict, current_snapshot_id: int | None = None):
+    """Return (cleaned_data, error_string). error_string is None on success.
+
+    current_snapshot_id is accepted even if the user can no longer see that
+    snapshot, so they can still retime a schedule of their own that uses it.
+    """
     ok, name = valid_name(body.get("name"))
     if not ok:
         return None, "name is required (max 100 characters)"
@@ -130,7 +138,8 @@ def _validate_body(body: dict):
             snap_id = int(snap_id_raw)
         except (TypeError, ValueError):
             return None, "snapshot_id must be an integer"
-        if access.query(Snapshot).filter(Snapshot.id == snap_id).first() is None:
+        if snap_id != current_snapshot_id and access.query(Snapshot).filter(
+                Snapshot.id == snap_id).first() is None:
             return None, f"Snapshot {snap_id} not found"
         try:
             persist_minutes = int(body.get("persist_minutes", 60))
@@ -177,7 +186,11 @@ def update_schedule(sched_id: int):
     if error:
         return error
     body = request.get_json(silent=True) or {}
-    data, err = _validate_body(body)
+    # A page opened before someone picked another snapshot would silently put the
+    # old one back, and count as picking it.
+    if "loaded_snapshot_id" in body and body["loaded_snapshot_id"] != sched.snapshot_id:
+        return _err("Someone else changed this schedule's snapshot. Reload the page and try again.", 409)
+    data, err = _validate_body(body, sched.snapshot_id)
     if err:
         return _err(err)
 

@@ -454,7 +454,8 @@ class ScheduledRecall(db.Model):
 
     def limited_to(self) -> str | None:
         """Whose access caps this schedule, for people who may lift the cap."""
-        if self.owner_user_id is None or not _access().unrestricted:
+        from app.services.access import auth_enabled
+        if self.owner_user_id is None or not auth_enabled() or not _access().unrestricted:
             return None
         profile = db.session.get(AccessProfile, self.owner_user_id)
         return (profile and profile.username) or f"user {self.owner_user_id}"

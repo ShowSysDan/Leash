@@ -533,19 +533,18 @@ def receiver_history(receiver_id: int):
     """Return up to ?limit=N (default 100, max 500) most recent device events.
 
     Includes any rows that match the receiver's current IP even if the
-    receiver_id FK was nulled out by a previous delete.
+    receiver_id FK was nulled out by a previous delete. Limited users don't get
+    those: the address may have belonged to a receiver they can't see.
     """
     receiver = access.fetch(NDIReceiver, receiver_id)
     limit = max(1, min(int(request.args.get("limit", 100)), 500))
 
+    match = DeviceEvent.receiver_id == receiver_id
+    if access.current().unrestricted:
+        match = db.or_(match, DeviceEvent.ip_address == receiver.ip_address)
     events = (
         DeviceEvent.query
-        .filter(
-            db.or_(
-                DeviceEvent.receiver_id == receiver_id,
-                DeviceEvent.ip_address == receiver.ip_address,
-            )
-        )
+        .filter(match)
         .order_by(DeviceEvent.timestamp.desc())
         .limit(limit)
         .all()

@@ -237,6 +237,18 @@ def test_hidden_names_do_not_leak(world, device):
             assert secret not in body, (path, secret)
 
 
+def test_history_skips_events_of_a_hidden_receiver_that_had_the_address(world):
+    from app import db
+    from app.models import DeviceEvent, NDIReceiver
+    grant(world)
+    with world.app_context():
+        ip = db.session.get(NDIReceiver, 1).ip_address
+        db.session.add(DeviceEvent(receiver_id=3, ip_address=ip, event_type="SOURCE_CHANGE", detail="R3: a"))
+        db.session.commit()
+    assert login(world, "lim").get("/api/receivers/1/history").json == []
+    assert len(login(world, "old").get("/api/receivers/1/history").json) == 1
+
+
 def test_routing_stays_inside_scope(world, device):
     grant(world, "sources_route")
     c = login(world, "lim")
@@ -510,6 +522,47 @@ def test_limited_user_cannot_lift_a_limit(world, device):
     assert {ip for ip, *_ in device} == {"1"}
 
 
+def test_stale_schedule_page_does_not_lift_a_limit(world):
+    grant(world, "snapshots_create", "schedules_create")
+    c = login(world, "lim")
+    sid = c.post("/api/schedules", json=SCHED).json["id"]
+    mine = c.post("/api/snapshots", json={"name": "mine"}).json["id"]
+    assert c.put(f"/api/schedules/{sid}", json={**SCHED, "snapshot_id": mine}).status_code == 200
+    full = login(world, "old")
+    stale = {**SCHED, "name": "typo fixed", "loaded_snapshot_id": 2}
+    assert full.put(f"/api/schedules/{sid}", json=stale).status_code == 409
+    now = full.get(f"/api/schedules/{sid}").json
+    assert (now["limited_to"], now["snapshot_id"], now["name"]) == ("lim", mine, "x")
+
+
+def test_own_schedule_can_be_retimed_after_losing_a_receiver(world):
+    grant(world, "schedules_create")
+    c = login(world, "lim")
+    sid = c.post("/api/schedules", json=SCHED).json["id"]
+    grant(world, "schedules_create", layouts=())                  # snapshot 2 no longer visible
+    assert c.put(f"/api/schedules/{sid}", json={**SCHED, "time_of_day": "12:00"}).status_code == 200
+    assert c.put(f"/api/schedules/{sid}", json={**SCHED, "snapshot_id": 1}).status_code == 400
+
+
+def test_edits_to_one_schedule_wait_for_each_other(world):
+    """The second edit must see the first one's owner and snapshot."""
+    import threading
+    from app import db
+    from app.models import ScheduledRecall
+    grant(world, "schedules_manage")
+    c = login(world, "lim")
+    sid = c.post("/api/schedules", json=SCHED).json["id"]
+    done = threading.Event()
+    with world.app_context():
+        db.session.get(ScheduledRecall, sid, with_for_update={"of": ScheduledRecall})
+        t = threading.Thread(target=lambda: (c.patch(f"/api/schedules/{sid}/toggle"), done.set()))
+        t.start()
+        assert not done.wait(0.7)
+        db.session.commit()
+    t.join(10)
+    assert done.is_set()
+
+
 # ── Admin API ─────────────────────────────────────────────────────────────
 
 def test_admin_page_and_listing(world):
@@ -551,6 +604,24 @@ def test_stale_page_cannot_undo_a_newer_change(world):
     r = a.put(url, json={**grants, "updated_at": r.json["updated_at"]})
     assert r.status_code == 409 and r.json["user"]["level"] == "none"
     assert a.get(url).json["level"] == "none" and a.get(url).json["receiver_ids"] == []
+
+
+def test_group_deleted_while_saving_is_a_conflict(world, monkeypatch):
+    from app import db
+    from app.routes import access_api
+    a = login(world, "admin")
+    grant(world)
+    real, engine = access_api._summary, create_engine(URL)
+
+    def summary(profile):          # last step before the commit
+        out = real(profile)
+        with engine.begin() as other:
+            other.execute(text("DELETE FROM leash.receiver_groups WHERE id = 1"))
+        return out
+    monkeypatch.setattr(access_api, "_summary", summary)
+    r = a.put(f"/api/access/users/{LIM}", json={"level": "restricted", "group_ids": []})
+    engine.dispose()
+    assert r.status_code == 409 and r.json["user"]["layout_ids"] == [1]      # nothing saved
 
 
 def test_removed_profile_leaves_no_grants(world):

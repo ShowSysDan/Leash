@@ -345,9 +345,16 @@ def query(model):
     return model.query.filter(db.false())
 
 
-def fetch(model, obj_id: int):
-    """One row by id, or 404 when it doesn't exist or isn't the user's to see."""
-    return query(model).filter(model.id == obj_id).first_or_404()
+def fetch(model, obj_id: int, lock: bool = False):
+    """One row by id, or 404 when it doesn't exist or isn't the user's to see.
+
+    lock=True holds the row until commit, for handlers that decide something
+    from its current values.
+    """
+    q = query(model).filter(model.id == obj_id)
+    if lock:
+        q = q.with_for_update(of=model).populate_existing()
+    return q.first_or_404()
 
 
 # ---------------------------------------------------------------------------

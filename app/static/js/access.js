@@ -139,6 +139,14 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       const data = await resp.json();
       if (resp.status === 409 && data.user) {
+        const shown = ['receiver_ids', 'group_ids', 'layout_ids'].every(kind =>
+          data.user[kind].every(id => boxes(kind).some(b => Number(b.value) === id)));
+        if (!shown) {     // grants something added after this page was loaded
+          setDirty(false);
+          window.Leash.toast(`${data.error} Reloading…`, 'warning');
+          setTimeout(() => location.reload(), 2000);
+          return;
+        }
         Object.assign(user, data.user);
         select(user);
         window.Leash.toast(`${data.error} Showing the current settings.`, 'warning');

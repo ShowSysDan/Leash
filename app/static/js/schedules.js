@@ -175,6 +175,10 @@
     editBtn.setAttribute('data-persistent', s.persistent);
     editBtn.setAttribute('data-limited-to', s.limited_to || '');
     editBtn.setAttribute('data-persist-minutes', s.persist_minutes);
+    // The phone view has its own edit button for the same schedule.
+    document.querySelectorAll(`.btn-edit-sched[data-sched-id="${s.id}"]`).forEach(b => {
+      Object.assign(b.dataset, editBtn.dataset);
+    });
     actionsWrap.appendChild(editBtn);
 
     const dupBtn = h('button', {
@@ -218,8 +222,12 @@
   // for "duplicate & reschedule"; cleared otherwise.
   let duplicateOf = null;
 
+  let loadedSnapshotId = null;   // to notice when someone else changed it meanwhile
+
   function clearModal() {
     duplicateOf = null;
+    loadedSnapshotId = null;
+    document.querySelector('#sched-snapshot option[data-hidden]')?.remove();
     document.getElementById('sched-edit-id').value = '';
     document.getElementById('schedule-modal-title').textContent = 'Add Schedule';
     document.getElementById('sched-name').value = '';
@@ -249,7 +257,15 @@
     document.getElementById('schedule-modal-title').textContent = 'Edit Schedule';
     document.getElementById('sched-edit-id').value = btn.dataset.schedId;
     document.getElementById('sched-name').value = btn.dataset.name;
-    document.getElementById('sched-snapshot').value = btn.dataset.snapshotId;
+    loadedSnapshotId = parseInt(btn.dataset.snapshotId) || null;
+    const snapSel = document.getElementById('sched-snapshot');
+    snapSel.value = btn.dataset.snapshotId;
+    if (loadedSnapshotId && !snapSel.value) {   // in use, but no longer visible to this user
+      const opt = new Option('(current snapshot)', loadedSnapshotId);
+      opt.dataset.hidden = '1';
+      snapSel.add(opt);
+      snapSel.value = String(loadedSnapshotId);
+    }
     document.getElementById('sched-time').value = btn.dataset.time;
     document.getElementById('sched-enabled').checked = btn.dataset.enabled === 'true';
     setLimit(btn.dataset.limitedTo || '');
@@ -317,6 +333,7 @@
       method = 'POST';
     } else if (editId) {
       url = `/api/schedules/${editId}`;
+      body.loaded_snapshot_id = loadedSnapshotId;
       method = 'PUT';
     } else {
       url = '/api/schedules';
