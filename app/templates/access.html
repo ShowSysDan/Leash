@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}Access — Leash NDI Source Control{% endblock %}
+
+{% macro pick_list(kind, title, icon, rows, hint) %}
+<div class="col-md-4">
+  <div class="card h-100">
+    <div class="card-header py-2 d-flex align-items-center gap-2">
+      <i class="bi {{ icon }}"></i><strong class="small">{{ title }}</strong>
+      <span class="badge bg-secondary ms-auto" data-count="{{ kind }}">0</span>
+    </div>
+    <div class="card-body p-2">
+      <p class="text-muted small mb-2">{{ hint }}</p>
+      {% if rows|length > 8 %}
+      <input type="search" class="form-control form-control-sm mb-2 ac-filter"
+             data-kind="{{ kind }}" placeholder="Filter…" aria-label="Filter {{ title|lower }}">
+      {% endif %}
+      <div class="ac-pick-list" data-kind="{{ kind }}" style="max-height:18rem;overflow-y:auto">
+        {% for id, name, detail in rows %}
+        <label class="d-flex align-items-center gap-2 px-2 py-1 small ac-pick"
+               data-search="{{ (name ~ ' ' ~ detail)|lower }}">
+          <input type="checkbox" class="form-check-input mt-0" name="{{ kind }}" value="{{ id }}">
+          <span class="text-truncate">{{ name }}</span>
+          <small class="text-muted ms-auto text-nowrap">{{ detail }}</small>
+        </label>
+        {% else %}
+        <div class="text-muted small px-2">None yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="d-flex align-items-center mb-2 gap-3 flex-wrap">
+  <h4 class="mb-0 text-light"><i class="bi bi-shield-lock me-2"></i>Access</h4>
+</div>
+<p class="text-muted small mb-3">
+  Accounts and passwords are managed in the shared user directory. Here you choose what each
+  account can do in Leash. Changes apply to the user's next click.
+</p>
+
+{% if not auth_enabled %}
+<div class="alert alert-warning">
+  <i class="bi bi-exclamation-triangle me-1"></i>
+  Sign-in is turned off (<code>AUTH_DB_SCHEMA</code> is not set), so everyone has full control.
+</div>
+{% else %}
+
+{% if api_key_missing %}
+<div class="alert alert-danger" role="alert">
+  <i class="bi bi-exclamation-octagon me-1"></i>
+  <strong>These limits can be bypassed.</strong>
+  The external API (<code>/api/v1</code>) has no API key, so anyone on the network can route any
+  receiver without signing in. Set an <strong>API Key</strong> in
+  <a href="{{ url_for('main.settings') }}" class="alert-link">Settings</a>, and add the same key
+  to Q-SYS or whatever else calls the API.
+</div>
+{% endif %}
+
+<div class="row g-3">
+  <div class="col-lg-3">
+    <input type="search" id="ac-user-filter" class="form-control form-control-sm mb-2"
+           placeholder="Find a user…" aria-label="Find a user">
+    <div class="list-group" id="ac-users" style="max-height:70vh;overflow-y:auto"></div>
+  </div>
+
+  <div class="col-lg-9">
+    <div id="ac-empty" class="alert alert-secondary text-center py-5">
+      <i class="bi bi-person-gear display-4 d-block mb-2"></i>
+      Pick a user to see or change what they can do.
+    </div>
+
+    <form id="ac-form" style="display:none" autocomplete="off">
+      <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
+        <h5 class="mb-0" id="ac-name"></h5>
+        <span class="text-muted small" id="ac-username"></span>
+        <small class="text-muted ms-auto" id="ac-updated"></small>
+      </div>
+      <div class="alert alert-info py-2 small" id="ac-note" style="display:none"></div>
+
+      <div class="card mb-3">
+        <div class="card-body py-2">
+          {% for value, label, help in [
+            ('none', 'No access', 'Can sign in to the other apps, but not Leash.'),
+            ('restricted', 'Limited', 'Only the receivers and actions you pick below.'),
+            ('full', 'Full operator', 'Controls everything except Settings changes and this page.')] %}
+          <div class="form-check my-1">
+            <input class="form-check-input" type="radio" name="level" id="ac-level-{{ value }}" value="{{ value }}">
+            <label class="form-check-label" for="ac-level-{{ value }}">
+              <strong>{{ label }}</strong> <span class="text-muted small ms-1">{{ help }}</span>
+            </label>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div id="ac-restricted" style="display:none">
+        <h6 class="text-light">What they can control</h6>
+        <div class="form-check form-switch mb-2">
+          <input class="form-check-input" type="checkbox" id="ac-all">
+          <label class="form-check-label" for="ac-all">
+            Everything, including receivers, groups and layouts added later
+          </label>
+        </div>
+        <div class="row g-2 mb-2" id="ac-picks">
+          {% set ns = namespace(r=[], g=[], l=[]) %}
+          {% for r in receivers %}{% set ns.r = ns.r + [(r.id, r.display_name, r.ip_short)] %}{% endfor %}
+          {% for x in groups %}{% set ns.g = ns.g + [(x.id, x.name, x.receivers|length ~ ' receivers')] %}{% endfor %}
+          {% for x in layouts %}{% set ns.l = ns.l + [(x.id, x.name, x.positions|length ~ ' receivers')] %}{% endfor %}
+          {{ pick_list('group_ids', 'Groups', 'bi-tags', ns.g, 'All receivers in the group, including any added to it later.') }}
+          {{ pick_list('layout_ids', 'Layouts', 'bi-layout-three-columns', ns.l, 'Opens the layout, and controls every receiver on it.') }}
+          {{ pick_list('receiver_ids', 'Receivers', 'bi-broadcast-pin', ns.r, 'Individual receivers, on top of any groups and layouts.') }}
+        </div>
+        <p class="small mb-3" id="ac-effective"></p>
+
+        <h6 class="text-light">What they can do</h6>
+        <div class="row g-2 mb-3">
+          {% for section, caps in capabilities.items()|groupby('1.0') %}
+          <div class="col-md-4">
+            <div class="card h-100">
+              <div class="card-header py-2"><strong class="small">{{ section }}</strong></div>
+              <div class="card-body py-2">
+                {% for key, cap in caps %}
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" name="capabilities"
+                         value="{{ key }}" id="cap-{{ key }}">
+                  <label class="form-check-label small" for="cap-{{ key }}">
+                    {{ cap[1] }}<span class="d-block text-muted">{{ cap[2] }}</span>
+                  </label>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <p class="text-muted small">
+          Limited users never see scanning, source discovery, Reboot All, the Project tab, cameras,
+          Settings, or the editing of groups and layouts.
+        </p>
+      </div>
+
+      <div class="d-flex gap-2 align-items-center">
+        <button type="submit" class="btn btn-primary" id="ac-save">
+          <i class="bi bi-check2 me-1"></i>Save access
+        </button>
+        <button type="button" class="btn btn-outline-danger" id="ac-delete" style="display:none">
+          Remove leftover access
+        </button>
+        <span class="text-warning small" id="ac-dirty" style="display:none">Unsaved changes</span>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if auth_enabled %}
+<script>
+window.LEASH = window.LEASH || {};
+window.LEASH.access = {
+  users:   {{ users | tojson }},
+  implies: {{ implies | tojson }},
+  // Which receivers each group / layout brings along, for the running total.
+  groups:  { {% for x in groups %}"{{ x.id }}": {{ x.receivers | map(attribute='id') | list | tojson }},{% endfor %} },
+  layouts: { {% for x in layouts %}"{{ x.id }}": {{ x.positions | map(attribute='receiver_id') | list | tojson }},{% endfor %} },
+};
+</script>
+<script src="{{ url_for('static', filename='js/access.js') }}"></script>
+{% endif %}
+{% endblock %}

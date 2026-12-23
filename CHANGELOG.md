@@ -6,6 +6,39 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.0] — 2026-12-23
+
+Per-user access: limit an account to chosen receivers and chosen actions.
+
+### Added
+- **Access page** (`/access`, admins only) and `/api/access/users`. Each shared
+  account is a Full operator, Limited, or has No access. A Limited user gets
+  receivers directly, by group or by layout, plus separate rights for changing
+  sources, restarting, device settings, snapshots and schedules. See
+  [User access](README.md#user-access).
+- Limited users are held to an allow-list of endpoints, so a new route is closed
+  to them until it is listed. Anything outside their receivers answers 404.
+- Schedules created by a Limited user re-check that user's access each time they
+  fire and while they enforce.
+- `ACCESS_CHANGED` and `ACCESS_DENIED` audit events.
+- First automated tests (`tests/`).
+
+### Changed
+- **An account with `is_app_user` no longer gets full control by default.**
+  Accounts that have it when this version first starts are kept as Full
+  operators; accounts enabled later have no access until an admin sets them up.
+- Admin-only API endpoints answer 403 JSON to a non-admin GET instead of a
+  redirect.
+- Two new nullable columns and four new tables, added by the automatic migration.
+
+### Fixed
+- The snapshot lists show how many receivers each snapshot has; the number was
+  blank.
+- `requirements.txt` keeps SQLAlchemy below 2.1, which switched the default
+  Postgres driver to one Leash doesn't install.
+
+---
+
 ## [1.5.1] — 2026-12-08
 
 Shared sign-in now really is shared with the sister apps (QSYSRadio, Spot,

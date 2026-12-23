@@ -26,6 +26,7 @@ Current version: **1.5.1**
 | **Receiver search** | Sticky filter bar on the dashboard — type any hostname fragment or IP last octet |
 | **Responsive UI** | Tables collapse to card lists on phone, touch-friendly canvas drag, full-screen modals |
 | **Syslog audit log** | Every source change, discovery, scan, and device error written to syslog |
+| **Per-user access** | Limit an account to chosen receivers, groups and layouts, and to chosen actions (routing, snapshots, schedules, …) |
 | **Auto-migrations** | DB schema is always current on startup — no manual migration commands needed |
 
 ---
@@ -46,6 +47,7 @@ Leash/
 │   │   ├── snapshots_api.py     # Snapshots API
 │   │   ├── schedules_api.py     # Schedules API
 │   │   ├── project_api.py       # Tractus Project cues + viewers API
+│   │   ├── access_api.py        # Per-user access API (admin only)
 │   │   └── external_api.py      # External integration API (/api/v1/)
 │   ├── services/
 │   │   ├── birddog_client.py    # Async BirdDog REST client (full v2.0 coverage)
@@ -53,6 +55,7 @@ Leash/
 │   │   ├── scheduler.py         # APScheduler — recalls + enforcement
 │   │   ├── projector.py         # Tractus projector playlist engine (own thread)
 │   │   ├── tractus_client.py    # Tractus MV client — sources, viewers, project commands
+│   │   ├── access.py            # Who may do what: levels, rights, receiver scope
 │   │   └── audit_log.py         # Structured syslog helpers
 │   ├── static/
 │   │   ├── css/style.css
@@ -218,7 +221,7 @@ owns writing them):
 
 | Flag | Effect in Leash |
 |---|---|
-| `is_app_user` | **Login gate** — any account with this set to `1` may log in. |
+| `is_app_user` | **Login gate** — any account with this set to `1` may log in. What it can then do is set in Leash, on the [Access page](#user-access). |
 | `is_app_admin` | Marks an administrator; required for admin-only features (e.g. the Settings APIs) and shows the "Admin" badge. |
 
 The flags are independent — there is no "admin implies user", so an
@@ -233,6 +236,74 @@ signing out of any of them signs you out everywhere. Leash's database role
 needs `USAGE` on the schema, `SELECT` on `users`, and `SELECT, INSERT, UPDATE,
 DELETE` on `app_sessions`. Leash only creates `app_sessions` if it doesn't
 exist yet. Updating is `git pull` and a service restart.
+
+---
+
+## User access
+
+Accounts live in the shared directory; what each one may do in Leash is set by
+an administrator on the **Access** page (`/access`) and stored in Leash's own
+schema. Leash never writes to the shared `users` table.
+
+| Level | What it means |
+|---|---|
+| **Admin** | `is_app_admin` in the shared directory. Everything, including Access and saving Settings. |
+| **Full operator** | Everything except saving Settings and the Access page. |
+| **Limited** | Only the receivers and actions an admin picked. |
+| **No access** | Can sign in to the sister apps but not Leash. The default for any account nobody has set up. |
+
+A **Limited** user gets a set of receivers and a set of rights:
+
+- **Receivers** — individual receivers, whole groups, and/or layouts. A group or
+  layout brings along every receiver on it, including ones added later. Or
+  "Everything" for a user who may reach all receivers but not do everything.
+- **Rights** — each is a separate tick box: change sources; restart/reboot;
+  device settings; recall / create / edit anyone's snapshots (presets); view /
+  create / edit anyone's schedules.
+
+Everything else is hidden from them, and the server answers `404` for it. They
+see a snapshot or schedule if every receiver in it is theirs, or if they created
+it. They never get network scan, source discovery, Reboot All, the Project tab,
+cameras, Settings, or the editing of groups and layouts.
+
+Good to know:
+
+- **Changes apply immediately**, to sessions that are already open too.
+  (Changes to the two shared flags take up to 5 minutes, as before.)
+- **Schedules follow their creator.** A schedule made by a Limited user only
+  does what that user may still do when it fires. Take away a receiver and it is
+  left out; take away the scheduling right or the account and the schedule is
+  skipped, with the reason under Last Run. To keep such a schedule running
+  regardless, have a full operator duplicate it.
+- **Full operators can edit groups and layouts**, and so can change what a
+  Limited user reaches through them.
+- **Set an API key.** `/api/v1` has no users. Without `API_KEY` anyone on the
+  network can route any receiver through it, whatever is set here. The Access
+  page warns while no key is set. The same goes for the BirdDog devices' own web
+  interface, if users can reach that network directly.
+- **Upgrading from 1.5 or earlier:** accounts that already had `is_app_user` are
+  kept as Full operators, once, on the first start. Accounts enabled after that
+  start at No access.
+
+Changes are written to the audit log as `ACCESS_CHANGED`, refused requests as
+`ACCESS_DENIED`.
+
+### Adding a route
+
+Limited users can only reach endpoints listed in `ENDPOINT_POLICY`
+(`app/services/access.py`), so a new route is closed to them by default. To open
+one, add it there and read rows with `access.query()` / `access.fetch()` rather
+than `Model.query`.
+
+### Tests
+
+They need a scratch Postgres database; its `leash` and `shared` schemas are
+dropped and recreated.
+
+```bash
+pip install pytest
+TEST_DATABASE_URL=postgresql://user:pw@localhost/leash_test python -m pytest tests
+```
 
 ---
 
@@ -490,6 +561,15 @@ Schedule body:
 
 `days_of_week`: comma-separated integers, 0 = Monday … 6 = Sunday.
 `time_of_day`: HH:MM, **local server time**, 24-hour.
+
+#### Access (admin only)
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/access/users` | Every account that can sign in, with its Leash access |
+| GET | `/api/access/users/<id>` | One account |
+| PUT | `/api/access/users/<id>` | Replace its access: `level`, `capabilities`, `all_resources`, `receiver_ids`, `group_ids`, `layout_ids` |
+| DELETE | `/api/access/users/<id>` | Remove its access |
 
 #### Tractus Project
 

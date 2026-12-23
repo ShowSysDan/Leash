@@ -16,6 +16,7 @@
             data-receiver-id="{{ receiver.id }}">
       <i class="bi bi-arrow-repeat me-1"></i>Refresh
     </button>
+    {% if access.can('receivers_restart') %}
     <button id="btn-restart" class="btn btn-sm btn-outline-warning"
             data-receiver-id="{{ receiver.id }}">
       <i class="bi bi-camera-video-off me-1"></i>Restart Video
@@ -24,6 +25,7 @@
             data-receiver-id="{{ receiver.id }}">
       <i class="bi bi-power me-1"></i>Reboot
     </button>
+    {% endif %}
   </div>
 </div>
 
@@ -59,6 +61,7 @@
         <div class="mb-2 text-muted small">
           Current: <strong id="detail-current-source">{{ receiver.current_source or 'None' }}</strong>
         </div>
+        {% if access.can('sources_route') %}
         <select id="detail-source-select" class="form-select mb-3"
                 data-receiver-id="{{ receiver.id }}">
           <option value="">— select source —</option>
@@ -68,12 +71,15 @@
             {{ s.name }}{% if not s.discovered %} (cached){% endif %}
           </option>
           {% endfor %}
+          {% if access.can('receivers_restart') %}
           <option value="Reboot">⚡ Reboot Device</option>
+          {% endif %}
         </select>
         <button id="btn-set-source" class="btn btn-primary"
                 data-receiver-id="{{ receiver.id }}">
           <i class="bi bi-check2 me-1"></i>Set Source
         </button>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -112,6 +118,7 @@
     </div>
   </div>
 
+  {% if access.can('receivers_configure') %}
   <!-- Settings tabs -->
   <div class="col-12">
     <div class="card">
@@ -194,6 +201,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
 </div>
 {% endblock %}
 

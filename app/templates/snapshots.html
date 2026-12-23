@@ -7,9 +7,11 @@
     <span class="badge bg-secondary ms-1">{{ snapshots|length }}</span>
   </h4>
   <div class="ms-auto d-flex gap-2">
+    {% if access.can('snapshots_create') %}
     <button class="btn btn-sm btn-outline-success" data-bs-toggle="modal" data-bs-target="#captureModal">
       <i class="bi bi-camera me-1"></i>Capture State
     </button>
+    {% endif %}
   </div>
 </div>
 
@@ -21,7 +23,7 @@
 {% if not snapshots %}
 <div class="alert alert-secondary text-center py-5">
   <i class="bi bi-camera display-4 d-block mb-2"></i>
-  No snapshots yet. Use <strong>Capture State</strong> to save the current routing.
+  No snapshots yet.{% if access.can('snapshots_create') %} Use <strong>Capture State</strong> to save the current routing.{% endif %}
 </div>
 {% else %}
 <div class="table-responsive d-md-block">
@@ -51,16 +53,20 @@
                     title="Preview entries">
               <i class="bi bi-eye"></i>
             </button>
+            {% if access.can('snapshots_recall') %}
             <button class="btn btn-xs btn-success btn-recall-snap"
                     data-snap-id="{{ snap.id }}" data-snap-name="{{ snap.name }}"
                     title="Recall — apply to all devices">
               <i class="bi bi-play-fill me-1"></i>Recall
             </button>
+            {% endif %}
+            {% if access.can_edit(snap) %}
             <button class="btn btn-xs btn-outline-danger btn-delete-snap"
                     data-snap-id="{{ snap.id }}" data-snap-name="{{ snap.name }}"
                     title="Delete">
               <i class="bi bi-trash"></i>
             </button>
+            {% endif %}
           </div>
         </td>
       </tr>
@@ -83,24 +89,29 @@
       {% endif %}
     </div>
     <div class="mc-actions">
+      {% if access.can('snapshots_recall') %}
       <button class="btn btn-sm btn-success btn-recall-snap"
               data-snap-id="{{ snap.id }}" data-snap-name="{{ snap.name }}">
         <i class="bi bi-play-fill me-1"></i>Recall
       </button>
+      {% endif %}
       <button class="btn btn-sm btn-outline-info btn-preview-snap"
               data-snap-id="{{ snap.id }}" data-snap-name="{{ snap.name }}">
         <i class="bi bi-eye"></i>
       </button>
+      {% if access.can_edit(snap) %}
       <button class="btn btn-sm btn-outline-danger btn-delete-snap"
               data-snap-id="{{ snap.id }}" data-snap-name="{{ snap.name }}">
         <i class="bi bi-trash"></i>
       </button>
+      {% endif %}
     </div>
   </div>
   {% endfor %}
 </div>
 {% endif %}
 
+{% if access.can('snapshots_create') %}
 <!-- Capture Modal -->
 <div class="modal fade" id="captureModal" tabindex="-1">
   <div class="modal-dialog modal-lg modal-fullscreen-sm-down">
@@ -179,6 +190,7 @@
   </div>
 </div>
 
+{% endif %}
 <!-- Preview / Recall Modal -->
 <div class="modal fade" id="previewSnapModal" tabindex="-1">
   <div class="modal-dialog modal-lg modal-fullscreen-sm-down">
@@ -192,9 +204,11 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+        {% if access.can('snapshots_recall') %}
         <button class="btn btn-success" id="btn-recall-from-preview">
           <i class="bi bi-play-fill me-1"></i>Recall All
         </button>
+        {% endif %}
       </div>
     </div>
   </div>

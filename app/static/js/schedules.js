@@ -543,6 +543,7 @@
     // Past-events table was hidden but the row still exists — same selector covers it.
     // If for some reason the row is absent (e.g. page hasn't fetched it), fall back to a fetch.
     fetch(`/api/schedules/${id}`).then(r => r.json()).then(s => {
+      if (!s.can_edit) { window.Leash.toast(`"${s.name}" can only be changed by its creator`, 'info'); return; }
       const fake = { dataset: {
         schedId: String(s.id),
         name: s.name,
@@ -561,6 +562,7 @@
   }
 
   function openCreateForDate(dateStr, timeStr) {
+    if (!document.getElementById('btn-add-schedule')) return;   // no permission to create
     clearModal();
     document.getElementById('sched-mode').value = 'once';
     applyModeUI('once');
@@ -722,7 +724,8 @@
     if (!occ.enabled) cls.push('disabled');
     if (occ.is_past) cls.push('past');
     if (occ.persistent) cls.push('persistent');
-    if (occ.schedule_mode === 'once') cls.push('draggable');
+    const canDrag = occ.schedule_mode === 'once' && occ.can_edit;
+    if (canDrag) cls.push('draggable');
     pill.className = cls.join(' ');
     pill.title = eventTooltip(occ);
     pill.dataset.scheduleId = occ.schedule_id;
@@ -743,7 +746,7 @@
       openEditForScheduleId(occ.schedule_id);
     });
 
-    if (occ.schedule_mode === 'once') {
+    if (canDrag) {
       pill.draggable = true;
       pill.addEventListener('dragstart', e => {
         dragState.scheduleId = occ.schedule_id;
@@ -914,7 +917,7 @@
       openEditForScheduleId(occ.schedule_id);
     });
 
-    block.draggable = true;
+    block.draggable = occ.can_edit;
     block.addEventListener('dragstart', e => {
       dragState.scheduleId = occ.schedule_id;
       dragState.mode = occ.schedule_mode;

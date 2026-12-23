@@ -34,6 +34,7 @@ from flask import Blueprint, current_app, jsonify, request
 
 from app import db
 from app.models import DeviceEvent, NDIReceiver, NDISource, PTZCamera
+from app.services import access
 from app.services.audit_log import (
     device_error,
     receiver_added,
@@ -107,7 +108,7 @@ _ADDR_ERR = ("ip_last_octet must be a last octet (1–254), a partial address "
 
 @api_bp.route("/receivers", methods=["GET"])
 def list_receivers():
-    receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     return jsonify([r.to_dict() for r in receivers])
 
 
@@ -143,7 +144,7 @@ def create_receiver():
 
 @api_bp.route("/receivers/<int:receiver_id>", methods=["GET"])
 def get_receiver(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     return jsonify(receiver.to_dict())
 
 
@@ -380,12 +381,15 @@ def scan():
 
 @api_bp.route("/receivers/<int:receiver_id>/source", methods=["POST"])
 def set_source(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     body = request.get_json(silent=True) or {}
     source_name = body.get("source_name", "").strip()
 
     if not source_name:
         return _err("source_name is required")
+    needed = "receivers_restart" if source_name == "Reboot" else "sources_route"
+    if not access.current().can(needed):
+        return _err("You don't have permission to do that.", 403)
 
     client = client_from_receiver(receiver, current_app.config)
     label = receiver.display_name
@@ -411,7 +415,7 @@ def set_source(receiver_id: int):
 
 @api_bp.route("/receivers/<int:receiver_id>/reboot", methods=["POST"])
 def reboot_receiver(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     code, data = run_async(client_from_receiver(receiver, current_app.config).reboot())
     return jsonify({"status": code, "response": data})
 
@@ -460,14 +464,14 @@ def bulk_reboot():
 
 @api_bp.route("/receivers/<int:receiver_id>/restart", methods=["POST"])
 def restart_receiver(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     code, data = run_async(client_from_receiver(receiver, current_app.config).restart())
     return jsonify({"status": code, "response": data})
 
 
 @api_bp.route("/receivers/<int:receiver_id>/status", methods=["GET"])
 def poll_receiver_status(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     result = run_async(client_from_receiver(receiver, current_app.config).fetch_status())
 
     # Persist to DB
@@ -489,7 +493,7 @@ def poll_receiver_status(receiver_id: int):
 @api_bp.route("/receivers/bulk-reload", methods=["GET"])
 def bulk_reload():
     """Concurrently refresh status for every receiver and persist to DB."""
-    receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     if not receivers:
         return jsonify([])
 
@@ -530,7 +534,7 @@ def receiver_history(receiver_id: int):
     Includes any rows that match the receiver's current IP even if the
     receiver_id FK was nulled out by a previous delete.
     """
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     limit = max(1, min(int(request.args.get("limit", 100)), 500))
 
     events = (
@@ -553,7 +557,7 @@ def get_settings(receiver_id: int, group: str):
     if group not in SETTINGS_GROUPS:
         return _err(f"Unknown settings group '{group}'", 404)
 
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     getter_name, _ = SETTINGS_GROUPS[group]
     client = client_from_receiver(receiver, current_app.config)
     code, data = run_async(getattr(client, getter_name)())
@@ -569,7 +573,7 @@ def set_settings(receiver_id: int, group: str):
     if not setter_name:
         return _err(f"Settings group '{group}' is read-only", 405)
 
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     body = request.get_json(silent=True) or {}
     client = client_from_receiver(receiver, current_app.config)
 

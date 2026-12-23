@@ -13,13 +13,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const panes = document.querySelectorAll('.operator-pane');
 
   function showTab(name) {
-    let matched = false;
-    panes.forEach(p => {
-      const is = p.dataset.pane === name;
-      p.style.display = is ? '' : 'none';
-      if (is) matched = true;
-    });
-    if (!matched) return;
+    // The remembered tab may not exist for this user — keep the current one.
+    if (!Array.from(panes).some(p => p.dataset.pane === name)) return;
+    panes.forEach(p => { p.style.display = p.dataset.pane === name ? '' : 'none'; });
     tabButtons.forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     try { localStorage.setItem('leash-op-tab', name); } catch (_e) {}
   }
@@ -177,7 +173,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dot) dot.className = `status-dot status-${r.status}`;
         const sel = row.querySelector('.op-rcv-source');
         if (sel) {
-          sel.disabled = r.status === 'offline';
+          sel.disabled = r.status === 'offline' || !!sel.dataset.locked;
           if (r.current_source) {
             if (!Array.from(sel.options).some(o => o.value === r.current_source)) {
               sel.insertBefore(new Option(r.current_source, r.current_source), sel.options[1]);

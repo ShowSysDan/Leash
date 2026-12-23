@@ -133,6 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
     select.className = 'lc-source-select';
     select.dataset.receiverId = pos.receiver_id;
     fillSourceOptions(select, r?.current_source);
+    select.disabled = window.LEASH?.canRoute === false;
     sourceWrap.appendChild(select);
 
     const removeBtn = document.createElement('button');

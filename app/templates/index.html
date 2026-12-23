@@ -17,9 +17,11 @@
       <input class="form-check-input" type="checkbox" id="show-offline" checked>
       <label class="form-check-label small text-muted" for="show-offline">Show offline</label>
     </div>
+    {% if access.unrestricted %}
     <button class="btn btn-sm btn-outline-success" data-bs-toggle="modal" data-bs-target="#addReceiverModal">
       <i class="bi bi-plus-circle me-1"></i>Add
     </button>
+    {% endif %}
   </div>
 </div>
 
@@ -46,9 +48,14 @@
 {% if not receivers %}
 <div class="alert alert-secondary text-center py-5">
   <i class="bi bi-wifi-off display-4 d-block mb-3"></i>
+  {% if not access.unrestricted %}
+  <strong>No receivers have been assigned to you yet.</strong><br>
+  Ask a Leash administrator to give you access.
+  {% else %}
   <strong>No receivers found yet.</strong><br>
   Click <strong>Scan Network</strong> in the toolbar to auto-detect BirdDog PLAY devices,<br>
   or <a href="#" data-bs-toggle="modal" data-bs-target="#addReceiverModal">add one manually</a>.
+  {% endif %}
 </div>
 {% else %}
 <div id="receivers-grid" class="row row-cols-1 row-cols-md-2 row-cols-xl-3 row-cols-xxl-4 g-3">
@@ -85,7 +92,7 @@
         <label class="form-label small text-uppercase text-muted source-label mb-1">NDI Source</label>
         <select class="form-select form-select-sm source-select"
                 data-receiver-id="{{ r.id }}"
-                {% if r.status == 'offline' %}disabled{% endif %}>
+                {% if not access.can('sources_route') %}data-locked="1" disabled{% elif r.status == 'offline' %}disabled{% endif %}>
           <option value="">— select source —</option>
           {% for s in sources %}
           <option value="{{ s.name }}"
@@ -93,24 +100,29 @@
             {{ s.name }}
           </option>
           {% endfor %}
+          {% if access.can('sources_route') and access.can('receivers_restart') %}
           <option value="Reboot" {% if r.current_source == 'Reboot' %}selected{% endif %}>
             ⚡ Reboot Device
           </option>
+          {% endif %}
         </select>
       </div>
       <div class="card-footer py-1 d-flex gap-1 justify-content-end">
         {% if r.status == 'offline' %}
+        {% if access.unrestricted %}
         <button class="btn btn-xs btn-outline-danger btn-remove-offline"
                 data-receiver-id="{{ r.id }}"
                 data-receiver-name="{{ r.hostname or r.ip_address }}"
                 title="Remove offline device">
           <i class="bi bi-trash me-1"></i>Remove
         </button>
+        {% endif %}
         {% else %}
         <button class="btn btn-xs btn-outline-info btn-poll"
                 data-receiver-id="{{ r.id }}" title="Refresh status">
           <i class="bi bi-arrow-clockwise"></i>
         </button>
+        {% if access.can('receivers_restart') %}
         <button class="btn btn-xs btn-outline-warning btn-restart"
                 data-receiver-id="{{ r.id }}" title="Restart video">
           <i class="bi bi-camera-video-off"></i>
@@ -120,6 +132,7 @@
           <i class="bi bi-power"></i>
         </button>
         {% endif %}
+        {% endif %}
       </div>
     </div>
   </div>
@@ -127,6 +140,7 @@
 </div>
 {% endif %}
 
+{% if access.unrestricted %}
 <!-- Add Receiver Modal -->
 <div class="modal fade" id="addReceiverModal" tabindex="-1">
   <div class="modal-dialog modal-fullscreen-sm-down">
@@ -156,6 +170,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

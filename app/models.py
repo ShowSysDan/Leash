@@ -11,6 +11,29 @@ receiver_group_membership = db.Table(
 )
 
 
+def _access():
+    """The current request's Access (imported late: access.py imports models)."""
+    from app.services import access
+    return access.current()
+
+
+# ── Access grants: AccessProfile ↔ receiver / group / layout ──────────────
+# Real foreign keys, so deleting a receiver, group or layout drops its grants.
+def _grant_table(name: str, column: str, target: str):
+    return db.Table(
+        name,
+        db.Column("user_id", db.Integer,
+                  db.ForeignKey("access_profiles.user_id", ondelete="CASCADE"), primary_key=True),
+        db.Column(column, db.Integer,
+                  db.ForeignKey(target, ondelete="CASCADE"), primary_key=True),
+    )
+
+
+access_receiver_grants = _grant_table("access_receiver_grants", "receiver_id", "ndi_receivers.id")
+access_group_grants = _grant_table("access_group_grants", "group_id", "receiver_groups.id")
+access_layout_grants = _grant_table("access_layout_grants", "layout_id", "layouts.id")
+
+
 class NDIReceiver(db.Model):
     __tablename__ = "ndi_receivers"
 
@@ -86,7 +109,8 @@ class NDIReceiver(db.Model):
             "fallback_ip": self.fallback_ip,
             "last_seen": self.last_seen.isoformat() if self.last_seen else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
-            "groups": [{"id": g.id, "name": g.name, "color": g.color} for g in self.groups],
+            "groups": [{"id": g.id, "name": g.name, "color": g.color}
+                       for g in _access().groups_of(self)],
         }
 
 
@@ -207,22 +231,29 @@ class Snapshot(db.Model):
     name = db.Column(db.String(100), nullable=False)
     description = db.Column(db.String(255))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Shared user id of the restricted user who created it; null for everyone else.
+    owner_user_id = db.Column(db.Integer, nullable=True, index=True)
 
     entries = db.relationship(
         "SnapshotEntry", backref="snapshot",
         cascade="all, delete-orphan", lazy="joined"
     )
 
+    @property
+    def entry_count(self) -> int:
+        return len(_access().entries(self))
+
     def to_dict(self, include_entries: bool = False) -> dict:
         d = {
             "id": self.id,
             "name": self.name,
             "description": self.description,
-            "entry_count": len(self.entries),
+            "entry_count": self.entry_count,
+            "can_edit": _access().can_edit(self),
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
         if include_entries:
-            d["entries"] = [e.to_dict() for e in self.entries]
+            d["entries"] = [e.to_dict() for e in _access().entries(self)]
         return d
 
 
@@ -387,6 +418,11 @@ class ScheduledRecall(db.Model):
     persist_minutes = db.Column(db.Integer, default=60)
     enforcing_until = db.Column(db.DateTime, nullable=True)
 
+    # Shared user id of the restricted user who created it; null for everyone
+    # else. When set, the schedule only does what that user may still do at the
+    # moment it fires (see access.for_owner).
+    owner_user_id = db.Column(db.Integer, nullable=True, index=True)
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -446,6 +482,7 @@ class ScheduledRecall(db.Model):
             "last_result": self.last_result,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "is_past": self.is_past(),
+            "can_edit": _access().can_edit(self),
         }
         if self.schedule_type == "camera":
             d["camera_id"] = self.camera_id
@@ -502,6 +539,35 @@ class DeviceEvent(db.Model):
             "detail": self.detail,
             "timestamp": self.timestamp.isoformat() if self.timestamp else None,
         }
+
+
+# ── Access control ────────────────────────────────────────────────────────
+
+class AccessProfile(db.Model):
+    """What one shared account may do in Leash. No row = no access.
+
+    user_id is <AUTH_DB_SCHEMA>.users.id. Not a foreign key: that table belongs
+    to another app, and Leash's role may not have REFERENCES on it.
+    """
+    __tablename__ = "access_profiles"
+
+    user_id = db.Column(db.Integer, primary_key=True, autoincrement=False)
+    username = db.Column(db.String(255), nullable=False, default="")   # as last seen, for display
+    level = db.Column(db.String(20), nullable=False, default="none")   # access.LEVELS
+    capabilities = db.Column(db.Text, nullable=False, default="")      # comma-separated keys
+    # Every receiver, group and layout, including ones added later.
+    all_resources = db.Column(db.Boolean, nullable=False, default=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(255))
+
+    # The backrefs make ORM deletes clear grants on SQLite too, where foreign
+    # keys aren't enforced and ids can be reused.
+    receivers = db.relationship("NDIReceiver", secondary=access_receiver_grants, backref="access_profiles")
+    groups = db.relationship("ReceiverGroup", secondary=access_group_grants, backref="access_profiles")
+    layouts = db.relationship("Layout", secondary=access_layout_grants, backref="access_profiles")
+
+    def capability_list(self) -> list[str]:
+        return [c for c in (self.capabilities or "").split(",") if c]
 
 
 # ── App Settings ─────────────────────────────────────────────────────────

@@ -94,7 +94,7 @@ window.Leash = (() => {
     // Source select
     const sel = card.querySelector('.source-select');
     if (sel) {
-      sel.disabled = data.status === 'offline';
+      sel.disabled = data.status === 'offline' || !!sel.dataset.locked;
       if (data.current_source) {
         if (!Array.from(sel.options).some(o => o.value === data.current_source)) {
           sel.insertBefore(new Option(data.current_source, data.current_source), sel.options[1]);

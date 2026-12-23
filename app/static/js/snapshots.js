@@ -135,7 +135,8 @@ document.addEventListener('DOMContentLoaded', () => {
       table.innerHTML = '<thead><tr>' +
         '<th class="text-center" style="width:1%"></th>' +
         '<th>Receiver</th><th>IP</th>' +
-        '<th>Saved Source <small class="text-muted fw-normal">(click ✏ to edit)</small></th>' +
+        '<th>Saved Source' +
+        (data.can_edit === false ? '' : ' <small class="text-muted fw-normal">(click ✏ to edit)</small>') + '</th>' +
         '<th>Status</th><th></th>' +
         '</tr></thead>';
       const tbody = document.createElement('tbody');
@@ -344,6 +345,10 @@ document.addEventListener('DOMContentLoaded', () => {
       table.appendChild(tbody);
       previewBody.appendChild(table);
       refreshToolbar();
+      if (data.can_edit === false) {   // someone else's snapshot: look, don't touch
+        toolbar.remove();
+        table.querySelectorAll('button, input').forEach(el => el.remove());
+      }
     });
   });
 

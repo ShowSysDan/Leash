@@ -2,6 +2,7 @@
 {% block title %}Operator — Leash NDI Source Control{% endblock %}
 
 {% block content %}
+{% set show_groups = access.unrestricted or (access.can('sources_route') and groups) %}
 <div class="operator-shell">
 
   {# ── Receivers tab ──────────────────────────────────────────────────── #}
@@ -33,7 +34,8 @@
     {% if not receivers %}
     <div class="alert alert-secondary text-center py-4 small">
       <i class="bi bi-wifi-off d-block mb-2 fs-3"></i>
-      No receivers yet. Run a scan from the main menu.
+      {% if access.unrestricted %}No receivers yet. Run a scan from the main menu.
+      {% else %}No receivers have been assigned to you yet.{% endif %}
     </div>
     {% else %}
     <div id="op-receivers-list">
@@ -48,7 +50,7 @@
           <span class="op-rcv-ip">{{ r.ip_address }}</span>
         </div>
         <select class="form-select op-rcv-source"
-                {% if r.status == 'offline' %}disabled{% endif %}>
+                {% if not access.can('sources_route') %}data-locked="1" disabled{% elif r.status == 'offline' %}disabled{% endif %}>
           <option value="">— select source —</option>
           {% for s in sources %}
           <option value="{{ s.name }}"
@@ -66,6 +68,7 @@
     {% endif %}
   </section>
 
+  {% if access.can('snapshots_recall') %}
   {# ── Snapshots tab — one-tap recall ─────────────────────────────────── #}
   <section class="operator-pane" data-pane="snapshots" style="display:none">
     {% if not snapshots %}
@@ -96,6 +99,8 @@
     {% endif %}
   </section>
 
+  {% endif %}
+  {% if show_groups %}
   {# ── Groups tab — pick a source, send to whole group ────────────────── #}
   <section class="operator-pane" data-pane="groups" style="display:none">
     {% if not groups %}
@@ -133,8 +138,9 @@
     {% endif %}
   </section>
 
+  {% endif %}
   {# ── PTZ tab — link out to per-camera control ───────────────────────── #}
-  {% if config.CAMERAS_ENABLED %}
+  {% if config.CAMERAS_ENABLED and access.unrestricted %}
   <section class="operator-pane" data-pane="ptz" style="display:none">
     {% if not cameras %}
     <div class="alert alert-secondary text-center py-4 small">
@@ -168,13 +174,17 @@
   <button type="button" class="active" data-tab="receivers">
     <i class="bi bi-grid-3x3-gap"></i><span>Receivers</span>
   </button>
+  {% if access.can('snapshots_recall') %}
   <button type="button" data-tab="snapshots">
     <i class="bi bi-camera"></i><span>Snapshots</span>
   </button>
+  {% endif %}
+  {% if show_groups %}
   <button type="button" data-tab="groups">
     <i class="bi bi-tags"></i><span>Groups</span>
   </button>
-  {% if config.CAMERAS_ENABLED %}
+  {% endif %}
+  {% if config.CAMERAS_ENABLED and access.unrestricted %}
   <button type="button" data-tab="ptz">
     <i class="bi bi-joystick"></i><span>PTZ</span>
   </button>
