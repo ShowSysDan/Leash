@@ -107,6 +107,22 @@ _ADDR_ERR = ("ip_last_octet must be a last octet (1–254), a partial address "
              "like 250.17, or a full IPv4 address")
 
 
+def _device_reply(data):
+    """What the device answered. Connection errors name its address, so users
+    who may not see addresses only get the status code."""
+    return data if access.current().can("receivers_ip") else None
+
+
+def _hide_address(event: dict) -> None:
+    """Blank the address in a history event, in full and as "248.83"."""
+    ip = event["ip_address"]
+    event["ip_address"] = None
+    if ip:
+        short = re.escape(".".join(ip.split(".")[-2:]))
+        event["detail"] = re.sub(rf"(?<!\d)(?:\d+\.\d+\.)?{short}(?!\d)", "(address hidden)",
+                                 event["detail"] or "")
+
+
 @api_bp.route("/receivers", methods=["GET"])
 def list_receivers():
     receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
@@ -397,7 +413,7 @@ def set_source(receiver_id: int):
 
     if source_name == "Reboot":
         code, data = run_async(client.reboot())
-        return jsonify({"action": "reboot", "status": code, "response": data})
+        return jsonify({"action": "reboot", "status": code, "response": _device_reply(data)})
 
     old_source = receiver.current_source
     code, data = run_async(client.set_connect_to(source_name))
@@ -411,14 +427,14 @@ def set_source(receiver_id: int):
         device_error(receiver.ip_address, "set_source", code)
         source_change_failed(label, receiver.ip_address, source_name, code, via="ui")
 
-    return jsonify({"status": code, "response": data})
+    return jsonify({"status": code, "response": _device_reply(data)})
 
 
 @api_bp.route("/receivers/<int:receiver_id>/reboot", methods=["POST"])
 def reboot_receiver(receiver_id: int):
     receiver = access.fetch(NDIReceiver, receiver_id)
     code, data = run_async(client_from_receiver(receiver, current_app.config).reboot())
-    return jsonify({"status": code, "response": data})
+    return jsonify({"status": code, "response": _device_reply(data)})
 
 
 @api_bp.route("/receivers/bulk-reboot", methods=["POST"])
@@ -467,7 +483,7 @@ def bulk_reboot():
 def restart_receiver(receiver_id: int):
     receiver = access.fetch(NDIReceiver, receiver_id)
     code, data = run_async(client_from_receiver(receiver, current_app.config).restart())
-    return jsonify({"status": code, "response": data})
+    return jsonify({"status": code, "response": _device_reply(data)})
 
 
 @api_bp.route("/receivers/<int:receiver_id>/status", methods=["GET"])
@@ -554,6 +570,8 @@ def receiver_history(receiver_id: int):
         # "(via group:NAME)" / "(via snapshot:NAME)" may name things they can't see.
         for e in out:
             e["detail"] = re.sub(r"\bvia (\w+):.*", r"via \1)", e["detail"] or "", flags=re.S)
+            if not access.current().can("receivers_ip"):
+                _hide_address(e)
     return jsonify(out)
 
 

@@ -172,7 +172,7 @@
                      value="{{ r.id }}" checked>
               <span class="status-dot status-{{ r.status }}"></span>
               <div class="overflow-hidden">
-                <div class="text-truncate small">{{ r.hostname or r.ip_short }}</div>
+                <div class="text-truncate small">{{ r.hostname or r.fallback_name }}</div>
                 <div class="text-muted" style="font-size:0.7rem">{{ r.current_source or 'no source' }}</div>
               </div>
             </label>
@@ -238,6 +238,7 @@ window.LEASH.receiverStatuses = {
   {% for r in receivers %}"{{ r.id }}": "{{ r.status }}"{% if not loop.last %},{% endif %}{% endfor %}
 };
 window.LEASH.sources = {{ sources | map(attribute='name') | list | tojson }};
+window.LEASH.showIp = {{ access.can('receivers_ip') | tojson }};
 window.LEASH.canRoute = {{ access.can('sources_route') | tojson }};
 </script>
 <script src="{{ url_for('static', filename='js/snapshots.js') }}"></script>

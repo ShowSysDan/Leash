@@ -21,6 +21,8 @@ Per-user access: limit an account to chosen receivers and chosen actions.
 - Schedules created by a Limited user re-check that user's access each time they
   fire and while they enforce.
   Full operators see whose limits apply when editing one, and can lift them.
+- "See IP addresses" right: without it, a Limited user gets no receiver addresses
+  on any page or from the API.
 - `ACCESS_CHANGED` and `ACCESS_DENIED` audit events.
 - First automated tests (`tests/`).
 

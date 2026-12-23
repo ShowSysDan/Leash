@@ -30,7 +30,7 @@
   <div class="input-group">
     <span class="input-group-text"><i class="bi bi-search"></i></span>
     <input id="receiver-search" type="search" class="form-control"
-           placeholder="Filter by hostname or IP…"
+           placeholder="Filter by hostname{{ ' or IP' if access.can('receivers_ip') }}…"
            autocomplete="off" inputmode="search" aria-label="Filter receivers">
     <button type="button" class="btn btn-outline-secondary" id="receiver-search-clear"
             style="display:none" aria-label="Clear search">
@@ -62,19 +62,19 @@
   {% for r in receivers %}
   <div class="col receiver-col {% if r.status == 'offline' %}col-offline{% endif %}"
        id="col-{{ r.id }}"
-       data-search="{{ ((r.hostname or '') ~ ' ' ~ (r.label or '') ~ ' ' ~ (r.ip_address or '') ~ ' ' ~ ('.' ~ r.ip_last_octet|string if r.ip_last_octet is not none else '') ~ ' ' ~ r.ip_short)|lower }}">
+       data-search="{{ ((r.hostname or '') ~ ' ' ~ (r.label or '') ~ ' ' ~ (r.shown_ip or '') ~ ' ' ~ ('.' ~ r.ip_last_octet|string if r.shown_ip else '') ~ ' ' ~ (r.shown_ip_short or ''))|lower }}">
     <div class="card h-100 receiver-card border-{{ 'success' if r.status == 'online' else 'danger' if r.status == 'offline' else 'secondary' }}"
          data-receiver-id="{{ r.id }}">
       <div class="card-header d-flex align-items-center gap-2 py-2">
         <span class="status-dot status-{{ r.status }}"></span>
         <span class="fw-semibold text-truncate flex-grow-1 hostname-display"
               data-bs-toggle="tooltip" data-bs-placement="top"
-              title="{{ r.ip_address }} · firmware {{ r.firmware_version or '—' }}"
+              title="{% if r.shown_ip %}{{ r.shown_ip }} · {% endif %}firmware {{ r.firmware_version or '—' }}"
               data-firmware="{{ r.firmware_version or '—' }}"
-              data-ip="{{ r.ip_address }}">
-          {{ r.hostname or r.label or ('Player ' ~ r.ip_short) }}
+              data-ip="{{ r.shown_ip or '' }}">
+          {{ r.hostname or r.label or r.fallback_name }}
         </span>
-        <small class="text-muted ms-auto text-nowrap ip-display">{{ r.ip_address }}</small>
+        <small class="text-muted ms-auto text-nowrap ip-display">{{ r.shown_ip or '' }}</small>
         <a href="{{ url_for('main.receiver_detail', receiver_id=r.id) }}"
            class="btn btn-xs btn-outline-secondary ms-1" title="Settings">
           <i class="bi bi-gear"></i>
@@ -112,7 +112,7 @@
         {% if access.unrestricted %}
         <button class="btn btn-xs btn-outline-danger btn-remove-offline"
                 data-receiver-id="{{ r.id }}"
-                data-receiver-name="{{ r.hostname or r.ip_address }}"
+                data-receiver-name="{{ r.hostname or r.shown_ip }}"
                 title="Remove offline device">
           <i class="bi bi-trash me-1"></i>Remove
         </button>

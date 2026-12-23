@@ -260,7 +260,7 @@ A **Limited** user gets a set of receivers and a set of rights:
   layout brings along every receiver on it, including ones added later. Or
   "Everything" for a user who may reach all receivers but not do everything.
 - **Rights** — each is a separate tick box: change sources; restart/reboot;
-  device settings; recall / create / edit anyone's snapshots (presets); view /
+  device settings; see IP addresses; recall / create / edit anyone's snapshots (presets); view /
   create / edit anyone's schedules. Without "Change sources", a snapshot can only
   hold what was live when it was captured.
 
@@ -271,6 +271,11 @@ cameras, Settings, or the editing of groups and layouts.
 
 Good to know:
 
+- **IP addresses are hidden** from Limited users unless "See IP addresses" is
+  ticked, on the pages and in the API replies behind them. "Device settings"
+  needs it, because those contain addresses. Hiding is not blocking: anyone who
+  can reach the devices' network can still find them by scanning it, so keep
+  user computers off it.
 - **Changes apply immediately**, to sessions that are already open too.
   (Changes to the two shared flags take up to 5 minutes, as before.)
 - **Schedules follow their creator.** A schedule made by a Limited user only

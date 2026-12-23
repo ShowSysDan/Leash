@@ -11,7 +11,7 @@
       <div class="input-group">
         <span class="input-group-text"><i class="bi bi-search"></i></span>
         <input id="op-search" type="search" class="form-control"
-               placeholder="Filter by hostname or IP last octet…"
+               placeholder="Filter by hostname{{ ' or IP last octet' if access.can('receivers_ip') }}…"
                autocomplete="off" inputmode="search" aria-label="Filter receivers">
         <button type="button" class="btn btn-outline-secondary" id="op-search-clear"
                 style="display:none" aria-label="Clear search">
@@ -43,11 +43,11 @@
       <div class="operator-receiver-row {% if r.status == 'offline' %}is-offline op-rcv-offline{% endif %}"
            data-rid="{{ r.id }}"
            data-status="{{ r.status }}"
-           data-search="{{ ((r.hostname or '') ~ ' ' ~ (r.label or '') ~ ' ' ~ (r.ip_address or '') ~ ' ' ~ ('.' ~ r.ip_last_octet|string if r.ip_last_octet is not none else '') ~ ' ' ~ r.ip_short)|lower }}">
+           data-search="{{ ((r.hostname or '') ~ ' ' ~ (r.label or '') ~ ' ' ~ (r.shown_ip or '') ~ ' ' ~ ('.' ~ r.ip_last_octet|string if r.shown_ip else '') ~ ' ' ~ (r.shown_ip_short or ''))|lower }}">
         <div class="op-rcv-head">
           <span class="status-dot status-{{ r.status }}"></span>
-          <span class="op-rcv-name">{{ r.hostname or r.label or ('Player ' ~ r.ip_short) }}</span>
-          <span class="op-rcv-ip">{{ r.ip_address }}</span>
+          <span class="op-rcv-name">{{ r.hostname or r.label or r.fallback_name }}</span>
+          <span class="op-rcv-ip">{{ r.shown_ip or '' }}</span>
         </div>
         <select class="form-select op-rcv-source"
                 {% if not access.can('sources_route') %}data-locked="1" disabled{% elif r.status == 'offline' %}disabled{% endif %}>

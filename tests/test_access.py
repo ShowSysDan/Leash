@@ -15,6 +15,7 @@ URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 ADMIN, OLD, LIM, NEW, OFF = 1, 2, 3, 4, 5     # shared user ids
+SCHED = {"name": "x", "time_of_day": "10:00", "days_of_week": "0", "snapshot_id": 2}
 PW = generate_password_hash("pw", method="pbkdf2:sha256:1")
 
 
@@ -249,6 +250,112 @@ def test_history_skips_events_of_a_hidden_receiver_that_had_the_address(world):
     assert len(login(world, "old").get("/api/receivers/1/history").json) == 1
 
 
+SHOWN = [f"10.77.66.{i}" for i in (1, 2)]
+
+
+@pytest.fixture
+def addresses(world, monkeypatch):
+    """Recognisable addresses, and receiver 1 without any name of its own."""
+    from app import db
+    from app.models import DeviceEvent, NDIReceiver
+    world.config["NDI_SUBNET_PREFIX"] = "10.77.66."
+    with world.app_context():
+        r = db.session.get(NDIReceiver, 1)
+        r.label = None
+        r.gateway, r.network_mask, r.fallback_ip = "10.77.66.254", "255.255.0.0", "10.77.66.253"
+        for detail in ("66.1: a → b (via ui)", "10.77.66.1", "10.77.66.1: tried b (HTTP 0, via ui)"):
+            db.session.add(DeviceEvent(receiver_id=1, ip_address=SHOWN[0], event_type="X", detail=detail))
+        db.session.commit()
+    from app.services import birddog_client as bd
+
+    async def unreachable(self, *a, **k):
+        return 0, f"Cannot connect to host {self.ip}:8080"
+    monkeypatch.setattr(bd.BirdDogClient, "_request", unreachable)
+    return world
+
+
+def _everything(c):
+    """Body of every page and API reply a limited user can get, by path."""
+    from app.services.access import ENDPOINT_POLICY
+    out = {}
+    for rule in c.application.url_map.iter_rules():
+        if rule.endpoint not in ENDPOINT_POLICY or rule.methods & {"DELETE", "PUT"}:
+            continue
+        path = rule.rule.replace("<group>", "ndi_discovery")
+        for arg in rule.arguments:
+            path = path.replace(f"<int:{arg}>", "2" if arg in ("snap_id", "sched_id") else "1")
+        for method in rule.methods & {"GET", "POST"}:
+            for source in ("x", "Reboot") if rule.endpoint == "api.set_source" else ("x",):
+                r = c.open(path, method=method, json={"source_name": source, "name": "n", **SCHED},
+                           query_string={"start": "2026-01-01", "end": "2026-02-01"})
+                out[f"{method} {path} {source}"] = (r.status_code, r.get_data(as_text=True))
+    out["history after"] = (200, c.get("/api/receivers/1/history").get_data(as_text=True))
+    return out
+
+
+def test_addresses_are_hidden_without_the_right(addresses):
+    from app.services.access import CAPABILITIES
+    grant(addresses, *(set(CAPABILITIES) - {"receivers_ip", "receivers_configure"}))
+    replies = _everything(login(addresses, "lim"))
+    assert len(replies) > 25 and sum(s in (200, 201) for s, _ in replies.values()) > 22
+    for path, (_, body) in replies.items():
+        for secret in ("10.77", "66.1", "66.2", "255.255.0.0"):
+            assert secret not in body, (path, secret)
+    assert "Receiver 1" in replies["GET / x"][1]
+
+
+@pytest.mark.parametrize("who", ["lim", "old", "admin"])
+def test_addresses_are_shown_with_the_right(addresses, who):
+    assert "receivers_ip" in grant(addresses, "receivers_configure")["capabilities"]
+    c = login(addresses, who)
+    assert SHOWN[0] in c.get("/").get_data(as_text=True)
+    assert c.get("/api/receivers/1").json["ip_address"] == SHOWN[0]
+    assert SHOWN[0] in c.get("/api/receivers/1/history").get_data(as_text=True)
+
+
+# ── Every command needs a live session ────────────────────────────────────
+
+def test_commands_need_a_live_session(world, device):
+    """No cookie, a made-up one, an expired one or a logged-out one: nothing runs."""
+    from app import db
+    c = login(world, "admin")
+    sid = c.get_cookie("session").value
+
+    def refused(client):
+        n = 0
+        for rule in world.url_map.iter_rules():
+            if rule.endpoint.startswith(("auth.", "v1.")) or rule.endpoint == "static":
+                continue
+            path = rule.rule
+            for arg in rule.arguments:
+                path = path.replace(f"<int:{arg}>", "1").replace(f"<{arg}>", "x")
+            for method in rule.methods - {"HEAD", "OPTIONS"}:
+                r = client.open(path, method=method, json={"source_name": "x"})
+                assert r.status_code == 401 or (r.status_code == 302 and "/login" in r.location), (method, path)
+                n += 1
+        assert n > 80 and device == []
+
+    refused(world.test_client())
+    fake = world.test_client()
+    fake.set_cookie("session", "A" * 43)
+    refused(fake)
+
+    assert c.post("/api/receivers/1/source", json={"source_name": "x"}).status_code == 200
+    device.clear()
+    with world.app_context():
+        db.session.execute(text("UPDATE shared.app_sessions SET expires_at = now() - interval '2 days'"))
+        db.session.commit()
+    refused(c)
+
+    c = login(world, "admin")
+    old = c.get_cookie("session").value
+    assert old != sid
+    c.get("/logout")
+    replay = world.test_client()           # cookie copied before logging out
+    replay.set_cookie("session", old)
+    refused(replay)
+
+
 def test_routing_stays_inside_scope(world, device):
     grant(world, "sources_route")
     c = login(world, "lim")
@@ -365,7 +472,6 @@ def test_own_snapshot_shrinks_with_scope(world, device):
 
 # ── Schedules ─────────────────────────────────────────────────────────────
 
-SCHED = {"name": "x", "time_of_day": "10:00", "days_of_week": "0", "snapshot_id": 2}
 
 
 def test_schedule_rights(world):

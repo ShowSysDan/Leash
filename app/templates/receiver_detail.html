@@ -10,7 +10,7 @@
     <span class="status-dot status-{{ receiver.status }}"></span>
     {{ receiver.label or ('Receiver ' ~ receiver.index) }}
   </h4>
-  <span class="text-muted ms-2">{{ receiver.ip_address }}</span>
+  {% if receiver.shown_ip %}<span class="text-muted ms-2">{{ receiver.shown_ip }}</span>{% endif %}
   <div class="ms-auto d-flex gap-2">
     <button id="btn-poll" class="btn btn-sm btn-outline-info"
             data-receiver-id="{{ receiver.id }}">
@@ -38,8 +38,10 @@
         <dl class="row mb-0 small">
           <dt class="col-5 text-muted">Hostname</dt>
           <dd class="col-7" id="detail-hostname">{{ receiver.hostname or '—' }}</dd>
+          {% if receiver.shown_ip %}
           <dt class="col-5 text-muted">IP</dt>
-          <dd class="col-7">{{ receiver.ip_address }}</dd>
+          <dd class="col-7">{{ receiver.shown_ip }}</dd>
+          {% endif %}
           <dt class="col-5 text-muted">Status</dt>
           <dd class="col-7" id="detail-status">{{ receiver.status }}</dd>
           <dt class="col-5 text-muted">Firmware</dt>

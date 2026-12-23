@@ -87,17 +87,42 @@ class NDIReceiver(db.Model):
 
     @property
     def display_name(self) -> str:
-        """Best human-friendly identifier: label > hostname > last two IP octets."""
+        """Best human-friendly identifier: label > hostname > last two IP octets.
+
+        For logs and unrestricted pages. It can be an address, so anything shown
+        to limited users takes shown_name instead.
+        """
         return self.label or self.hostname or self.ip_short
 
+    # What the current user may see of the address: None without "See IP
+    # addresses". Pages and API replies use these, never ip_address / ip_short.
+
+    @property
+    def shown_ip(self) -> str | None:
+        return self.ip_address if _access().can("receivers_ip") else None
+
+    @property
+    def shown_ip_short(self) -> str | None:
+        return self.ip_short if _access().can("receivers_ip") else None
+
+    @property
+    def fallback_name(self) -> str:
+        """Name for a receiver that has neither label nor hostname."""
+        return f"Player {self.shown_ip_short}" if self.shown_ip_short else f"Receiver {self.index}"
+
+    @property
+    def shown_name(self) -> str:
+        return self.label or self.hostname or self.fallback_name
+
     def to_dict(self) -> dict:
+        show_ip = _access().can("receivers_ip")
         return {
             "id": self.id,
             "index": self.index,
-            "label": self.label or self.hostname or f"Player {self.ip_short}",
-            "ip_last_octet": self.ip_last_octet,
-            "ip_short": self.ip_short,
-            "ip_address": self.ip_address,
+            "label": self.shown_name,
+            "ip_last_octet": self.ip_last_octet if show_ip else None,
+            "ip_short": self.shown_ip_short,
+            "ip_address": self.shown_ip,
             "hostname": self.hostname,
             "current_source": self.current_source,
             "status": self.status,
@@ -107,9 +132,9 @@ class NDIReceiver(db.Model):
             "mcu_version": self.mcu_version,
             "video_format": self.video_format,
             "network_config_method": self.network_config_method,
-            "gateway": self.gateway,
-            "network_mask": self.network_mask,
-            "fallback_ip": self.fallback_ip,
+            "gateway": self.gateway if show_ip else None,
+            "network_mask": self.network_mask if show_ip else None,
+            "fallback_ip": self.fallback_ip if show_ip else None,
             "last_seen": self.last_seen.isoformat() if self.last_seen else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "groups": [{"id": g.id, "name": g.name, "color": g.color}
@@ -279,8 +304,8 @@ class SnapshotEntry(db.Model):
             "receiver_id": self.receiver_id,
             "source_name": self.source_name,
             "receiver_hostname": r.hostname if r else None,
-            "receiver_ip": r.ip_address if r else None,
-            "receiver_label": (r.label or r.hostname or f"Player {r.ip_short}") if r else None,
+            "receiver_ip": r.shown_ip if r else None,
+            "receiver_label": r.shown_name if r else None,
             "receiver_status": r.status if r else None,
         }
 

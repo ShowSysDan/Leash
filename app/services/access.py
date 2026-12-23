@@ -42,6 +42,9 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "receivers_configure": (
         "Receivers", "Device settings",
         "Read and change BirdDog device settings on their receivers."),
+    "receivers_ip": (
+        "Receivers", "See IP addresses",
+        "Show the network addresses of their receivers. Leave this off to hide them."),
     "snapshots_recall": (
         "Snapshots (presets)", "Recall snapshots",
         "Recall snapshots that only touch their receivers."),
@@ -64,6 +67,7 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
 }
 
 _IMPLIES = {
+    "receivers_configure": ("receivers_ip",),     # device settings contain addresses
     "snapshots_manage": ("snapshots_create",),
     "schedules_manage": ("schedules_create",),
     "schedules_create": ("schedules_view",),

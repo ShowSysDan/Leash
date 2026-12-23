@@ -134,11 +134,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const canEditSource = data.can_edit !== false && window.LEASH?.canRoute !== false;
       if (!canEditSource) { bulkSel.remove(); bulkApplyBtn.remove(); }
 
+      const showIp = window.LEASH?.showIp !== false;
       const table = document.createElement('table');
       table.className = 'table table-sm table-dark';
       table.innerHTML = '<thead><tr>' +
         '<th class="text-center" style="width:1%"></th>' +
-        '<th>Receiver</th><th>IP</th>' +
+        `<th>Receiver</th>${showIp ? '<th>IP</th>' : ''}` +
         '<th>Saved Source' +
         (!canEditSource ? '' : ' <small class="text-muted fw-normal">(click ✏ to edit)</small>') + '</th>' +
         '<th>Status</th><th></th>' +
@@ -320,7 +321,7 @@ document.addEventListener('DOMContentLoaded', () => {
         tr.appendChild(checkTd);
 
         tr.appendChild(td('', e.receiver_label || '—'));
-        tr.appendChild(td('text-muted small', e.receiver_ip || '—'));
+        if (showIp) tr.appendChild(td('text-muted small', e.receiver_ip || '—'));
         tr.appendChild(makeSourceCell(e));
 
         const statusTd = document.createElement('td');

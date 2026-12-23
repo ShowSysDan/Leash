@@ -80,7 +80,7 @@ window.Leash = (() => {
         const ip = data.ip_address || hn.dataset.ip || '';
         hn.dataset.firmware = fw;
         if (data.ip_address) hn.dataset.ip = data.ip_address;
-        const tipText = `${ip} · firmware ${fw}`;
+        const tipText = `${ip ? `${ip} · ` : ''}firmware ${fw}`;
         // Bootstrap stores the original title in data-bs-original-title; updating
         // both keeps the value correct whether or not the tooltip has initialised.
         hn.setAttribute('data-bs-original-title', tipText);
