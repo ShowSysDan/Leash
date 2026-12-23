@@ -31,6 +31,9 @@ Per-user access: limit an account to chosen receivers and chosen actions.
 - Admin-only API endpoints answer 403 JSON to a non-admin GET instead of a
   redirect.
 - Two new nullable columns and four new tables, added by the automatic migration.
+- **Needs Python 3.10 or later.** Security updates: aiohttp 3.14.5, Werkzeug 3.1.9,
+  Flask 3.1.3, python-dotenv 1.2.4. Run `pip install -r requirements.txt` when
+  upgrading.
 
 ### Fixed
 - The snapshot lists show how many receivers each snapshot has; the number was

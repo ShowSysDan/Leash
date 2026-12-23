@@ -100,6 +100,8 @@ Leash/
 
 ### 1. Clone and create a virtualenv
 
+Needs Python 3.10 or later.
+
 ```bash
 cd ~
 git clone <repo-url> Leash
