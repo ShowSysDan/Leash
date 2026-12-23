@@ -1,5 +1,6 @@
 from datetime import datetime
 from flask import current_app
+from sqlalchemy.orm import foreign
 from app import db
 
 
@@ -19,11 +20,13 @@ def _access():
 
 # ── Access grants: AccessProfile ↔ receiver / group / layout ──────────────
 # Real foreign keys, so deleting a receiver, group or layout drops its grants.
+# user_id has none: going back to a version without these tables makes that
+# version's auto-migration drop them in no particular order, which Postgres
+# refuses while one still points at another, and then nothing starts.
 def _grant_table(name: str, column: str, target: str):
     return db.Table(
         name,
-        db.Column("user_id", db.Integer,
-                  db.ForeignKey("access_profiles.user_id", ondelete="CASCADE"), primary_key=True),
+        db.Column("user_id", db.Integer, primary_key=True),
         db.Column(column, db.Integer,
                   db.ForeignKey(target, ondelete="CASCADE"), primary_key=True),
     )
@@ -449,6 +452,13 @@ class ScheduledRecall(db.Model):
         delta = self.enforcing_until - datetime.utcnow()
         return max(0, int(delta.total_seconds() // 60))
 
+    def limited_to(self) -> str | None:
+        """Whose access caps this schedule, for people who may lift the cap."""
+        if self.owner_user_id is None or not _access().unrestricted:
+            return None
+        profile = db.session.get(AccessProfile, self.owner_user_id)
+        return (profile and profile.username) or f"user {self.owner_user_id}"
+
     def is_past(self) -> bool:
         """Past = one-time/weekly-until schedule whose date is before today AND
         which has actually run. A schedule whose fire date passed while the
@@ -483,6 +493,7 @@ class ScheduledRecall(db.Model):
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "is_past": self.is_past(),
             "can_edit": _access().can_edit(self),
+            "limited_to": self.limited_to(),
         }
         if self.schedule_type == "camera":
             d["camera_id"] = self.camera_id
@@ -562,9 +573,18 @@ class AccessProfile(db.Model):
 
     # The backrefs make ORM deletes clear grants on SQLite too, where foreign
     # keys aren't enforced and ids can be reused.
-    receivers = db.relationship("NDIReceiver", secondary=access_receiver_grants, backref="access_profiles")
-    groups = db.relationship("ReceiverGroup", secondary=access_group_grants, backref="access_profiles")
-    layouts = db.relationship("Layout", secondary=access_layout_grants, backref="access_profiles")
+    receivers = db.relationship(
+        NDIReceiver, secondary=access_receiver_grants, backref="access_profiles",
+        primaryjoin=user_id == foreign(access_receiver_grants.c.user_id),
+        secondaryjoin=NDIReceiver.id == foreign(access_receiver_grants.c.receiver_id))
+    groups = db.relationship(
+        ReceiverGroup, secondary=access_group_grants, backref="access_profiles",
+        primaryjoin=user_id == foreign(access_group_grants.c.user_id),
+        secondaryjoin=ReceiverGroup.id == foreign(access_group_grants.c.group_id))
+    layouts = db.relationship(
+        Layout, secondary=access_layout_grants, backref="access_profiles",
+        primaryjoin=user_id == foreign(access_layout_grants.c.user_id),
+        secondaryjoin=Layout.id == foreign(access_layout_grants.c.layout_id))
 
     def capability_list(self) -> list[str]:
         return [c for c in (self.capabilities or "").split(",") if c]

@@ -27,6 +27,7 @@ Source endpoints
 """
 import asyncio
 import logging
+import re
 from datetime import datetime
 
 import aiohttp
@@ -549,7 +550,12 @@ def receiver_history(receiver_id: int):
         .limit(limit)
         .all()
     )
-    return jsonify([e.to_dict() for e in events])
+    out = [e.to_dict() for e in events]
+    if not access.current().unrestricted:
+        # "(via group:NAME)" / "(via snapshot:NAME)" may name things they can't see.
+        for e in out:
+            e["detail"] = re.sub(r"\bvia (\w+):.*", r"via \1)", e["detail"] or "", flags=re.S)
+    return jsonify(out)
 
 
 @api_bp.route("/receivers/<int:receiver_id>/settings/<group>", methods=["GET"])

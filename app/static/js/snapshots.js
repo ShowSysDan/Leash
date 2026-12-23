@@ -130,13 +130,17 @@ document.addEventListener('DOMContentLoaded', () => {
       toolbar.appendChild(countSpan);
       previewBody.appendChild(toolbar);
 
+      // Editing a saved source needs the right to change sources.
+      const canEditSource = data.can_edit !== false && window.LEASH?.canRoute !== false;
+      if (!canEditSource) { bulkSel.remove(); bulkApplyBtn.remove(); }
+
       const table = document.createElement('table');
       table.className = 'table table-sm table-dark';
       table.innerHTML = '<thead><tr>' +
         '<th class="text-center" style="width:1%"></th>' +
         '<th>Receiver</th><th>IP</th>' +
         '<th>Saved Source' +
-        (data.can_edit === false ? '' : ' <small class="text-muted fw-normal">(click ✏ to edit)</small>') + '</th>' +
+        (!canEditSource ? '' : ' <small class="text-muted fw-normal">(click ✏ to edit)</small>') + '</th>' +
         '<th>Status</th><th></th>' +
         '</tr></thead>';
       const tbody = document.createElement('tbody');
@@ -245,7 +249,7 @@ document.addEventListener('DOMContentLoaded', () => {
           editBtn.addEventListener('click', showEdit);
 
           wrap.appendChild(label);
-          wrap.appendChild(editBtn);
+          if (canEditSource) wrap.appendChild(editBtn);
           td.appendChild(wrap);
         }
 

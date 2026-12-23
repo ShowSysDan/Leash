@@ -23,7 +23,6 @@ The profile is read from the database on every request, so a change made by an
 admin applies to the user's next click.
 """
 import logging
-from datetime import datetime
 from functools import cached_property
 
 from flask import current_app, g, has_request_context, request
@@ -48,7 +47,8 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "Recall snapshots that only touch their receivers."),
     "snapshots_create": (
         "Snapshots (presets)", "Create snapshots",
-        "Capture new snapshots, and edit or delete the ones they created."),
+        "Capture what their receivers show now, and edit or delete the snapshots they "
+        "created. Changing a saved source also needs Change sources."),
     "snapshots_manage": (
         "Snapshots (presets)", "Edit anyone's snapshots",
         "Also edit and delete other people's snapshots that only touch their receivers."),
@@ -230,7 +230,7 @@ class Access:
         from app.models import Snapshot
         kind = "snapshots" if isinstance(obj, Snapshot) else "schedules"
         if self.can(f"{kind}_manage"):
-            return True
+            return True             # query() already hid what is out of scope
         return (self.can(f"{kind}_create")
                 and obj.owner_user_id is not None
                 and obj.owner_user_id == self.user_id)
@@ -302,16 +302,13 @@ def for_owner(owner_user_id: int | None) -> Access:
 # Scoped queries — the only way handlers open to restricted users read rows
 # ---------------------------------------------------------------------------
 
-def _snapshot_visible(acc: Access):
-    """Own snapshots, and any that touch nothing outside the user's receivers."""
+def _snapshot_in_scope(acc: Access):
+    """Snapshots that touch nothing outside the user's receivers."""
     from app import db
     from app.models import Snapshot, SnapshotEntry
-    return db.or_(
-        Snapshot.owner_user_id == acc.user_id,
-        db.and_(
-            Snapshot.entries.any(),
-            ~Snapshot.entries.any(SnapshotEntry.receiver_id.notin_(acc.receiver_ids)),
-        ),
+    return db.and_(
+        Snapshot.entries.any(),
+        ~Snapshot.entries.any(SnapshotEntry.receiver_id.notin_(acc.receiver_ids)),
     )
 
 
@@ -332,13 +329,17 @@ def query(model):
     if model is Layout:
         return model.query.filter(Layout.id.in_(acc.layout_ids))
     if model is Snapshot:
-        return model.query.filter(_snapshot_visible(acc))
+        return model.query.filter(db.or_(
+            Snapshot.owner_user_id == acc.user_id, _snapshot_in_scope(acc)))
     if model is ScheduledRecall:
         return model.query.filter(
             ScheduledRecall.schedule_type == "ndi",
             db.or_(
                 ScheduledRecall.owner_user_id == acc.user_id,
-                ScheduledRecall.snapshot.has(_snapshot_visible(acc)),
+                # Not "or their own snapshot": someone else's schedule isn't
+                # capped by this user's access, so it would still switch
+                # receivers the snapshot has but the user has lost.
+                ScheduledRecall.snapshot.has(_snapshot_in_scope(acc)),
             ),
         )
     return model.query.filter(db.false())
@@ -353,7 +354,10 @@ def fetch(model, obj_id: int):
 # First start after the upgrade
 # ---------------------------------------------------------------------------
 
-_BOOTSTRAP_KEY = "_ACCESS_BOOTSTRAPPED"
+# Profile row that records "first start done". No account has id 0. It lives in
+# the table it describes so that the two can only be lost together: after a
+# rollback has dropped the table, the next upgrade must run this again.
+MARKER_USER_ID = 0
 
 
 def bootstrap(app, existing_install: bool) -> None:
@@ -364,11 +368,11 @@ def bootstrap(app, existing_install: bool) -> None:
     Accounts enabled later have no profile, so no access until an admin acts.
     """
     from app import db
-    from app.models import AccessProfile, AppSetting
+    from app.models import AccessProfile
     from app.services.auth_service import list_users
 
     try:
-        if db.session.get(AppSetting, _BOOTSTRAP_KEY):
+        if db.session.get(AccessProfile, MARKER_USER_ID):
             return
         kept = 0
         if existing_install and auth_enabled():
@@ -379,8 +383,8 @@ def bootstrap(app, existing_install: bool) -> None:
                         user_id=user["id"], username=user["username"],
                         level="full", updated_by="upgrade"))
                     kept += 1
-        db.session.add(AppSetting(
-            key=_BOOTSTRAP_KEY, value=datetime.utcnow().isoformat(), group_name="internal"))
+        db.session.add(AccessProfile(
+            user_id=MARKER_USER_ID, username="(first start done)", level="none"))
         db.session.commit()
         logger.info("access: first start — %d existing user(s) kept at full access", kept)
     except Exception:

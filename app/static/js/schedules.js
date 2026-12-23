@@ -173,6 +173,7 @@
     editBtn.setAttribute('data-time', s.time_of_day);
     editBtn.setAttribute('data-enabled', s.enabled);
     editBtn.setAttribute('data-persistent', s.persistent);
+    editBtn.setAttribute('data-limited-to', s.limited_to || '');
     editBtn.setAttribute('data-persist-minutes', s.persist_minutes);
     actionsWrap.appendChild(editBtn);
 
@@ -232,7 +233,15 @@
     document.getElementById('sched-persist-minutes').value = '60';
     document.getElementById('persist-options').style.display = 'none';
     document.querySelectorAll('.day-check').forEach(cb => { cb.checked = false; });
+    setLimit('');
     applyModeUI('weekly');
+  }
+
+  // Shown to full users when the schedule follows a limited user's access.
+  function setLimit(owner) {
+    document.getElementById('sched-limit').style.display = owner ? '' : 'none';
+    document.getElementById('sched-limit-name').textContent = owner;
+    document.getElementById('sched-lift-limit').checked = false;
   }
 
   function openEditModal(btn) {
@@ -243,6 +252,7 @@
     document.getElementById('sched-snapshot').value = btn.dataset.snapshotId;
     document.getElementById('sched-time').value = btn.dataset.time;
     document.getElementById('sched-enabled').checked = btn.dataset.enabled === 'true';
+    setLimit(btn.dataset.limitedTo || '');
 
     const mode = btn.dataset.mode || 'weekly';
     document.getElementById('sched-mode').value = mode;
@@ -292,6 +302,7 @@
       persistent,
       persist_minutes: persistMins,
     };
+    if (document.getElementById('sched-lift-limit').checked) body.lift_limit = true;
 
     if (mode === 'once') {
       body.run_date = runDate;
@@ -407,6 +418,7 @@
       if (!editBtn) return;
       openEditModal(editBtn);
       duplicateOf = this.dataset.schedId;
+      setLimit('');   // a copy belongs to whoever makes it
       document.getElementById('sched-edit-id').value = '';
       document.getElementById('schedule-modal-title').textContent = 'Duplicate & Reschedule';
       const nameInput = document.getElementById('sched-name');
@@ -556,6 +568,7 @@
         enabled: String(s.enabled),
         persistent: String(s.persistent),
         persistMinutes: String(s.persist_minutes),
+        limitedTo: s.limited_to || '',
       }};
       openEditModal(fake);
     });

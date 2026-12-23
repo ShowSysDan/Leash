@@ -15,7 +15,10 @@ document.addEventListener('DOMContentLoaded', () => {
     full:       ['Full',     'bg-success'],
     restricted: ['Limited',  'bg-info text-dark'],
     none:       ['No access', 'bg-secondary'],
+    off:        ['Sign-in off', 'bg-secondary'],
   };
+  // Leash refuses any account without is_app_user, admins included.
+  const badgeOf = u => BADGES[!u.is_app_user ? 'off' : u.is_app_admin ? 'admin' : u.level];
   const boxes = name => Array.from(form.querySelectorAll(`input[name="${name}"]`));
   const checked = name => boxes(name).filter(b => b.checked).map(b => b.value);
   const setDirty = on => { dirty = on; $('ac-dirty').style.display = on ? '' : 'none'; };
@@ -32,7 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const name = document.createElement('span');
       name.className = 'text-truncate';
       name.textContent = u.display_name;
-      const [label, cls] = BADGES[u.is_app_admin ? 'admin' : u.level];
+      const [label, cls] = badgeOf(u);
       const badge = document.createElement('span');
       badge.className = `badge ms-auto ${cls}`;
       badge.textContent = label;
@@ -58,9 +61,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let note = '';
     if (u.deleted) note = 'This account no longer exists in the shared user directory.';
+    else if (!u.is_app_user) note = 'App access is turned off for this account in the shared directory, so they can\'t use Leash.';
     else if (u.is_app_admin) note = 'This is an administrator in the shared directory, so they have full control. '
       + 'What you set here only applies if that is taken away.';
-    else if (!u.is_app_user) note = 'App access is turned off for this account in the shared directory, so they can\'t use Leash.';
     $('ac-note').textContent = note;
     $('ac-note').style.display = note ? '' : 'none';
     $('ac-save').disabled = u.deleted;
@@ -119,6 +122,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const user = current;
     const ids = kind => checked(kind).map(Number);
     $('ac-save').disabled = true;
+    form.inert = list.inert = true;      // nothing typed now could be saved
     try {
       const resp = await fetch(`/api/access/users/${user.id}`, {
         method: 'PUT',
@@ -130,16 +134,24 @@ document.addEventListener('DOMContentLoaded', () => {
           receiver_ids: ids('receiver_ids'),
           group_ids: ids('group_ids'),
           layout_ids: ids('layout_ids'),
+          updated_at: user.updated_at,   // refused if it changed since we loaded it
         }),
       });
       const data = await resp.json();
+      if (resp.status === 409 && data.user) {
+        Object.assign(user, data.user);
+        select(user);
+        window.Leash.toast(`${data.error} Showing the current settings.`, 'warning');
+        return;
+      }
       if (!resp.ok) { window.Leash.toast(data.error || 'Save failed', 'danger'); return; }
       Object.assign(user, data);
       window.Leash.toast(`Access saved for ${user.display_name}`, 'success');
-      if (current === user) select(user); else renderUsers();
+      select(user);
     } catch (_e) {
       window.Leash.toast('Network error — not saved', 'danger');
     } finally {
+      form.inert = list.inert = false;
       $('ac-save').disabled = !!current.deleted;
     }
   });

@@ -7,16 +7,26 @@ PUT    /api/access/users/<id>     replace its access:
                                   {"level": "none|restricted|full",
                                    "capabilities": ["sources_route", ...],
                                    "all_resources": false,
-                                   "receiver_ids": [], "group_ids": [], "layout_ids": []}
+                                   "receiver_ids": [], "group_ids": [], "layout_ids": [],
+                                   "updated_at": "..."}
+                                  updated_at is optional: send the value you last read
+                                  and a change made since then answers 409 instead of
+                                  being overwritten.
 DELETE /api/access/users/<id>     forget its access (same as no access)
 
 Accounts themselves (names, passwords, is_app_user, is_app_admin) belong to the
 shared users table and are never written here.
 """
+from datetime import datetime
+
 from flask import Blueprint, g, jsonify, request
+from sqlalchemy.exc import IntegrityError
 
 from app import db
-from app.models import AccessProfile, Layout, NDIReceiver, ReceiverGroup
+from app.models import (
+    AccessProfile, Layout, NDIReceiver, ReceiverGroup,
+    access_group_grants, access_layout_grants, access_receiver_grants,
+)
 from app.routes._helpers import admin_required, err as _err
 from app.services import access
 from app.services.audit_log import access_changed
@@ -42,7 +52,8 @@ def _user_dict(user: dict, profile: AccessProfile | None) -> dict:
 
 def users_payload() -> list[dict]:
     """Accounts that can sign in, plus any others that still have a profile."""
-    profiles = {p.user_id: p for p in AccessProfile.query.all()}
+    profiles = {p.user_id: p for p in AccessProfile.query.filter(
+        AccessProfile.user_id != access.MARKER_USER_ID)}
     out = []
     for user in list_users():
         profile = profiles.pop(user["id"], None)
@@ -77,6 +88,13 @@ def _rows(body: dict, key: str, model) -> tuple[list | None, str | None]:
     if missing:
         return None, f"{key}: unknown ids {sorted(missing)}"
     return rows, None
+
+
+def _conflict(user: dict, profile: AccessProfile | None):
+    return jsonify({
+        "error": "Someone else changed this user's access in the meantime. Nothing was saved.",
+        "user": _user_dict(user, profile),
+    }), 409
 
 
 @access_api_bp.route("/access/users", methods=["GET"])
@@ -122,9 +140,16 @@ def set_access(user_id: int):
         if error:
             return _err(error)
 
-    profile = db.session.get(AccessProfile, user_id)
+    profile = db.session.get(AccessProfile, user_id, with_for_update=True)
+    if "updated_at" in body:
+        now = profile.updated_at.isoformat() if profile and profile.updated_at else None
+        if body["updated_at"] != now:
+            return _conflict(user, profile)
     before = _summary(profile)
     if profile is None:
+        # Grants without a profile can only be leftovers; don't revive them.
+        for table in (access_receiver_grants, access_group_grants, access_layout_grants):
+            db.session.execute(table.delete().where(table.c.user_id == user_id))
         profile = AccessProfile(user_id=user_id)
         db.session.add(profile)
     profile.username = user["username"]
@@ -135,8 +160,13 @@ def set_access(user_id: int):
     for attr, rows in grants.items():
         setattr(profile, attr, rows)
     profile.updated_by = (g.get("current_user") or {}).get("username")
+    profile.updated_at = datetime.utcnow()     # onupdate misses grant-only changes
     after = _summary(profile)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:                     # two admins set up a new user at once
+        db.session.rollback()
+        return _conflict(user, db.session.get(AccessProfile, user_id))
     access_changed(user_id, user["username"], before, after)
     return jsonify(_user_dict(user, profile))
 
@@ -144,6 +174,8 @@ def set_access(user_id: int):
 @access_api_bp.route("/access/users/<int:user_id>", methods=["DELETE"])
 @admin_required
 def delete_access(user_id: int):
+    if user_id == access.MARKER_USER_ID:
+        return _err("Unknown user", 404)
     profile = db.get_or_404(AccessProfile, user_id)
     before, username = _summary(profile), profile.username
     db.session.delete(profile)

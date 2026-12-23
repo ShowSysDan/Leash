@@ -41,6 +41,14 @@ def _editable(snap_id: int):
     return snap, None
 
 
+def _source_edit_error():
+    """403 unless the user may pick sources. Otherwise editing a snapshot and
+    recalling or scheduling it would do what "Change sources" was denied for."""
+    if access.current().can("sources_route"):
+        return None
+    return _err("You can't change sources, so saved sources can't be edited.", 403)
+
+
 @snapshots_api_bp.route("/snapshots", methods=["GET"])
 def list_snapshots():
     snaps = access.query(Snapshot).order_by(Snapshot.created_at.desc()).all()
@@ -193,6 +201,7 @@ def delete_snapshot(snap_id: int):
 def update_entry(snap_id: int, entry_id: int):
     """Update the saved source_name on a single snapshot entry."""
     snap, error = _editable(snap_id)
+    error = error or _source_edit_error()
     if error:
         return error
     entry = next((e for e in access.current().entries(snap) if e.id == entry_id), None)
@@ -225,6 +234,7 @@ def _entries_from_body(snap: Snapshot, body: dict):
 def bulk_update_entries(snap_id: int):
     """Set the same saved source_name on multiple snapshot entries at once."""
     snap, error = _editable(snap_id)
+    error = error or _source_edit_error()
     if error:
         return error
     body = request.get_json(silent=True) or {}

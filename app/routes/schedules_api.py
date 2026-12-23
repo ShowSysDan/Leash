@@ -4,7 +4,8 @@ Schedules API
 GET    /api/schedules                       list all
 POST   /api/schedules                       create
 GET    /api/schedules/<id>                  get one
-PUT    /api/schedules/<id>                  update
+PUT    /api/schedules/<id>                  update; {"lift_limit": true} from a full user
+                                            stops it from following its creator's access
 DELETE /api/schedules/<id>                  delete
 PATCH  /api/schedules/<id>/toggle           flip enabled flag
 DELETE /api/schedules/<id>/enforcement      end an active enforcement window early
@@ -180,12 +181,14 @@ def update_schedule(sched_id: int):
     if err:
         return _err(err)
 
-    # Picking the snapshot decides which receivers get switched, so a restricted
-    # user who changes it becomes the owner. Otherwise an unowned schedule would
-    # run their choice with no limits.
+    # Picking the snapshot decides which receivers get switched, so whoever
+    # changes it becomes the owner: a restricted user's choice runs within their
+    # limits, a full user's without. Other edits leave the owner alone, so an
+    # admin fixing a typo doesn't lift a limited user's cap unawares.
     acc = access.current()
-    if not acc.unrestricted and data["snapshot_id"] != sched.snapshot_id:
-        sched.owner_user_id = acc.user_id
+    if data.get("snapshot_id") != sched.snapshot_id or (
+            acc.unrestricted and body.get("lift_limit") is True):
+        sched.owner_user_id = acc.owner_id
 
     for k, v in data.items():
         setattr(sched, k, v)

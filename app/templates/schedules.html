@@ -64,7 +64,8 @@
             data-time="{{ s.time_of_day }}"
             data-enabled="{{ 'true' if s.enabled else 'false' }}"
             data-persistent="{{ 'true' if s.persistent else 'false' }}"
-            data-persist-minutes="{{ s.persist_minutes }}">
+            data-persist-minutes="{{ s.persist_minutes }}"
+            data-limited-to="{{ s.limited_to() or '' }}">
       <i class="bi bi-pencil"></i>
     </button>
     <button class="btn btn-sm btn-outline-info btn-duplicate-sched"
@@ -148,6 +149,7 @@
               data-enabled="{{ 'true' if s.enabled else 'false' }}"
               data-persistent="{{ 'true' if s.persistent else 'false' }}"
               data-persist-minutes="{{ s.persist_minutes }}"
+              data-limited-to="{{ s.limited_to() or '' }}"
               title="Edit">
         <i class="bi bi-pencil"></i>
       </button>
@@ -412,6 +414,17 @@
         <div class="form-check form-switch">
           <input class="form-check-input" type="checkbox" id="sched-enabled" checked>
           <label class="form-check-label" for="sched-enabled">Enabled</label>
+        </div>
+
+        <div class="alert alert-info py-2 small mt-3 mb-0" id="sched-limit" style="display:none">
+          <div>This schedule belongs to <strong id="sched-limit-name"></strong> and only controls
+            what they may control when it runs. Picking another snapshot lifts that limit.</div>
+          <div class="form-check mt-1">
+            <input class="form-check-input" type="checkbox" id="sched-lift-limit">
+            <label class="form-check-label" for="sched-lift-limit">
+              Lift the limit: run on every receiver in the snapshot
+            </label>
+          </div>
         </div>
       </div>
       <div class="modal-footer">

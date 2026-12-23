@@ -259,7 +259,8 @@ A **Limited** user gets a set of receivers and a set of rights:
   "Everything" for a user who may reach all receivers but not do everything.
 - **Rights** — each is a separate tick box: change sources; restart/reboot;
   device settings; recall / create / edit anyone's snapshots (presets); view /
-  create / edit anyone's schedules.
+  create / edit anyone's schedules. Without "Change sources", a snapshot can only
+  hold what was live when it was captured.
 
 Everything else is hidden from them, and the server answers `404` for it. They
 see a snapshot or schedule if every receiver in it is theirs, or if they created
@@ -273,8 +274,10 @@ Good to know:
 - **Schedules follow their creator.** A schedule made by a Limited user only
   does what that user may still do when it fires. Take away a receiver and it is
   left out; take away the scheduling right or the account and the schedule is
-  skipped, with the reason under Last Run. To keep such a schedule running
-  regardless, have a full operator duplicate it.
+  skipped, with the reason under Last Run. A Limited user who picks a different
+  snapshot on someone else's schedule becomes its creator. Full operators see
+  whose limits apply when they edit the schedule, and can lift them there;
+  picking another snapshot lifts them too.
 - **Full operators can edit groups and layouts**, and so can change what a
   Limited user reaches through them.
 - **Set an API key.** `/api/v1` has no users. Without `API_KEY` anyone on the
@@ -287,6 +290,22 @@ Good to know:
 
 Changes are written to the audit log as `ACCESS_CHANGED`, refused requests as
 `ACCESS_DENIED`.
+
+### Going back to 1.5
+
+1.5 has no limits: every account with `is_app_user` gets full control again, and
+its automatic migration deletes everything set on the Access page. Schedules made
+by Limited users would then run without limits, also after upgrading again, so
+switch them off first. Stop Leash, run this (with your `DB_SCHEMA` if it isn't
+`leash`), then start the old version:
+
+```sql
+UPDATE leash.scheduled_recalls SET enabled = false, enforcing_until = NULL
+WHERE owner_user_id IS NOT NULL;
+```
+
+Upgrading again starts over: accounts with `is_app_user` become Full operators
+and have to be limited again.
 
 ### Adding a route
 
@@ -568,7 +587,7 @@ Schedule body:
 |---|---|---|
 | GET | `/api/access/users` | Every account that can sign in, with its Leash access |
 | GET | `/api/access/users/<id>` | One account |
-| PUT | `/api/access/users/<id>` | Replace its access: `level`, `capabilities`, `all_resources`, `receiver_ids`, `group_ids`, `layout_ids` |
+| PUT | `/api/access/users/<id>` | Replace its access: `level`, `capabilities`, `all_resources`, `receiver_ids`, `group_ids`, `layout_ids`. Send the last `updated_at` you read to get `409` instead of overwriting a newer change |
 | DELETE | `/api/access/users/<id>` | Remove its access |
 
 #### Tractus Project

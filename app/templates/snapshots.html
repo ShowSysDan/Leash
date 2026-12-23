@@ -238,6 +238,7 @@ window.LEASH.receiverStatuses = {
   {% for r in receivers %}"{{ r.id }}": "{{ r.status }}"{% if not loop.last %},{% endif %}{% endfor %}
 };
 window.LEASH.sources = {{ sources | map(attribute='name') | list | tojson }};
+window.LEASH.canRoute = {{ access.can('sources_route') | tojson }};
 </script>
 <script src="{{ url_for('static', filename='js/snapshots.js') }}"></script>
 {% endblock %}

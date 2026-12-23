@@ -20,6 +20,7 @@ Per-user access: limit an account to chosen receivers and chosen actions.
   to them until it is listed. Anything outside their receivers answers 404.
 - Schedules created by a Limited user re-check that user's access each time they
   fire and while they enforce.
+  Full operators see whose limits apply when editing one, and can lift them.
 - `ACCESS_CHANGED` and `ACCESS_DENIED` audit events.
 - First automated tests (`tests/`).
 
