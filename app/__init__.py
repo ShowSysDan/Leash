@@ -76,8 +76,18 @@ def _auto_migrate(app: Flask) -> None:
         logger.info("Leash: applying pending migrations")
         upgrade()
     except Exception:
+        _enable_loggers()
         logger.exception("Leash: auto-migration failed — check the database connection")
         raise
+    _enable_loggers()
+
+
+def _enable_loggers() -> None:
+    """Alembic's logging setup switches off every logger that already exists,
+    including the audit log. Switch ours back on."""
+    for name, log in logging.root.manager.loggerDict.items():
+        if name.split(".")[0] in ("app", "leash") and isinstance(log, logging.Logger):
+            log.disabled = False
 
 
 def _schema_has_changes(app: Flask) -> bool:
@@ -100,6 +110,9 @@ def create_app(config_name: str = "default") -> Flask:
     cfg = config[config_name]
     if hasattr(cfg, "init_app"):
         cfg.init_app(app)
+
+    from app.services.proxy import TrustedProxyFix
+    app.wsgi_app = TrustedProxyFix(app.wsgi_app, app.config["TRUSTED_PROXY_IPS"])
 
     db.init_app(app)
     migrate.init_app(app, db)

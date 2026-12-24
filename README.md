@@ -82,6 +82,7 @@ Leash/
 │       ├── sources.html
 │       └── partials/
 ├── docs/
+│   ├── HTTPS.md                 # Putting Leash behind HTTPS (Caddy or nginx)
 │   └── qsys_integration.lua     # Sample QSYS Lua integration script
 ├── migrations/                  # Alembic migration files (auto-managed)
 ├── config.py                    # Dev / Production config classes
@@ -152,7 +153,12 @@ sudo bash ~/Leash/install.sh
 
 The script writes a concrete `/etc/systemd/system/leash.service` with the correct user and paths, then enables and starts the service.
 
-### 3. Logs
+### 3. Turn on HTTPS
+
+On plain HTTP a login can be copied off the network. [docs/HTTPS.md](docs/HTTPS.md)
+sets it up, and keeps Q-SYS working.
+
+### 4. Logs
 
 ```bash
 # Service logs (stdout/stderr from gunicorn)
@@ -208,6 +214,9 @@ the schema on first startup.
 | `RECALL_CONCURRENCY` | `10` | Max simultaneous device contacts during recalls and enforcement corrections |
 | `ENFORCEMENT_INTERVAL` | `60` | How often (seconds) the enforcement poller checks active persistence windows |
 | `API_KEY` | _(unset)_ | External API key for `/api/v1/`; leave unset for open LAN access |
+| `LEASH_BIND` | `0.0.0.0:5000` | Address the systemd service listens on. `127.0.0.1:5000` behind an HTTPS proxy |
+| `SESSION_COOKIE_SECURE` | `0` | Set to `1` once Leash is on [HTTPS](docs/HTTPS.md) |
+| `TRUSTED_PROXY_IPS` | `127.0.0.1,::1` | HTTPS proxies whose `X-Forwarded-For` is believed, so the login limit counts real clients |
 | `AUTH_DB_SCHEMA` | _(unset)_ | Postgres schema holding the shared `users` table. Set it to require login; leave unset to run with no login screen (dev/SQLite). |
 | `AUTH_FORGOT_PASSWORD_URL` | _(unset)_ | External password-change URL shown on the login page; also settable in the Settings UI |
 

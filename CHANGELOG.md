@@ -21,6 +21,12 @@ Per-user access: limit an account to chosen receivers and chosen actions.
 - Schedules created by a Limited user re-check that user's access each time they
   fire and while they enforce.
   Full operators see whose limits apply when editing one, and can lift them.
+- Fixed: the syslog audit log and Leash's own warnings were switched off at every
+  startup by the database migration step.
+- `docs/HTTPS.md`: how to put Leash behind HTTPS. The service reads its listen
+  address from `LEASH_BIND` (run `install.sh` again to get this).
+- Behind a proxy, the login limit and the sign-in log use the real client
+  address instead of counting everyone as one.
 - "See IP addresses" right: without it, a Limited user gets no receiver addresses
   on any page or from the API.
 - `ACCESS_CHANGED` and `ACCESS_DENIED` audit events.

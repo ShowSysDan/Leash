@@ -80,6 +80,10 @@ class Config:
     # this flag (or setting CAMERAS_ENABLED=1 in the environment).
     CAMERAS_ENABLED = os.environ.get("CAMERAS_ENABLED", "0") in ("1", "true", "True", "yes")
 
+    # HTTPS proxies whose X-Forwarded-For header is believed (comma-separated).
+    # The default covers a proxy on this machine.
+    TRUSTED_PROXY_IPS = os.environ.get("TRUSTED_PROXY_IPS", "127.0.0.1,::1")
+
     # Session security
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

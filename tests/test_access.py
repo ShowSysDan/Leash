@@ -40,7 +40,7 @@ def _reset_schemas():
 
 
 @pytest.fixture
-def app(monkeypatch):
+def app(request, monkeypatch):
     import app as pkg
     import config
     from app.services import scheduler
@@ -51,7 +51,7 @@ def app(monkeypatch):
     monkeypatch.setattr(scheduler, "init_scheduler", lambda app: None)
 
     monkeypatch.setattr(pkg, "_auto_migrate", lambda app: pkg.db.create_all())
-    monkeypatch.setattr(pkg.limiter, "enabled", False)
+    monkeypatch.setattr(pkg.limiter, "enabled", "login_limit" in request.node.name)
     _reset_schemas()
     app = pkg.create_app("development")
     yield app
@@ -311,6 +311,30 @@ def test_addresses_are_shown_with_the_right(addresses, who):
     assert SHOWN[0] in c.get("/").get_data(as_text=True)
     assert c.get("/api/receivers/1").json["ip_address"] == SHOWN[0]
     assert SHOWN[0] in c.get("/api/receivers/1/history").get_data(as_text=True)
+
+
+# ── Behind an HTTPS proxy ─────────────────────────────────────────────────
+
+def test_login_limit_counts_each_client(world):
+    """Through the proxy each real client has its own limit; anyone else who
+    sends the proxy's header is still counted by their own address."""
+    from app.extensions import limiter
+    limiter.reset()
+
+    def attempt(peer, forwarded):
+        c = world.test_client()
+        with c.session_transaction() as sess:
+            sess["_csrf_token"] = "t"
+        return c.post(
+            "/login", data={"csrf_token": "t"}, environ_base={"REMOTE_ADDR": peer},
+            headers={"X-Forwarded-For": forwarded}).status_code
+
+    assert 429 not in [attempt("127.0.0.1", "10.0.0.1") for _ in range(15)]
+    assert attempt("127.0.0.1", "10.0.0.1") == 429
+    assert attempt("127.0.0.1", "6.6.6.6, 10.0.0.1") == 429     # client's own header, proxy appended
+    assert attempt("127.0.0.1", "10.0.0.2") != 429
+    assert 429 not in [attempt("10.0.0.9", f"10.9.0.{i}") for i in range(15)]
+    assert attempt("10.0.0.9", "10.9.0.99") == 429              # not the proxy: header ignored
 
 
 # ── Every command needs a live session ────────────────────────────────────
