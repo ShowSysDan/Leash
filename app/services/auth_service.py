@@ -103,6 +103,30 @@ def refresh_user_flags(user_id: int, raise_on_error: bool = False) -> Optional[d
         return None
 
 
+def list_users() -> list[dict]:
+    """Every shared account, for the Access page. Raises on a database error."""
+    from flask import current_app
+    from app import db
+    from sqlalchemy import text
+
+    schema = _schema(current_app)
+    if not schema:
+        return []
+    safe = schema.replace('"', '""')
+    rows = db.session.execute(text(f"""
+        SELECT id, username, display_name, is_app_user, is_app_admin
+        FROM "{safe}".users
+        ORDER BY lower(username)
+    """)).mappings()
+    return [{
+        "id": r["id"],
+        "username": r["username"],
+        "display_name": r["display_name"] or r["username"],
+        "is_app_user": bool(r["is_app_user"]),
+        "is_app_admin": bool(r["is_app_admin"]),
+    } for r in rows]
+
+
 def dummy_password_check() -> None:
     """
     Run a bcrypt/scrypt check against a dummy hash.

@@ -26,15 +26,32 @@ from flask import Blueprint, current_app, jsonify, request
 from app import db
 from app.models import NDIReceiver, ReceiverGroup, Snapshot, SnapshotEntry
 from app.routes._helpers import err as _err, valid_name, MAX_DESCRIPTION
+from app.services import access
 from app.services.audit_log import device_error, snapshot_recalled, snapshot_source_changed
 from app.services.birddog_client import client_from_receiver, run_async
 
 snapshots_api_bp = Blueprint("snapshots_api", __name__)
 
 
+def _editable(snap_id: int):
+    """(snapshot, None), or (None, 403) when the user may see it but not change it."""
+    snap = access.fetch(Snapshot, snap_id)
+    if not access.current().can_edit(snap):
+        return None, _err("You can only change snapshots you created.", 403)
+    return snap, None
+
+
+def _source_edit_error():
+    """403 unless the user may pick sources. Otherwise editing a snapshot and
+    recalling or scheduling it would do what "Change sources" was denied for."""
+    if access.current().can("sources_route"):
+        return None
+    return _err("You can't change sources, so saved sources can't be edited.", 403)
+
+
 @snapshots_api_bp.route("/snapshots", methods=["GET"])
 def list_snapshots():
-    snaps = Snapshot.query.order_by(Snapshot.created_at.desc()).all()
+    snaps = access.query(Snapshot).order_by(Snapshot.created_at.desc()).all()
     return jsonify([s.to_dict() for s in snaps])
 
 
@@ -51,7 +68,7 @@ def create_snapshot():
     group_ids = list(body.get("group_ids") or [])
 
     if group_ids:
-        groups = ReceiverGroup.query.filter(ReceiverGroup.id.in_(group_ids)).all()
+        groups = access.query(ReceiverGroup).filter(ReceiverGroup.id.in_(group_ids)).all()
         missing_groups = set(group_ids) - {g.id for g in groups}
         if missing_groups:
             return _err(f"Unknown group ids: {sorted(missing_groups)}")
@@ -60,17 +77,20 @@ def create_snapshot():
 
     if receiver_ids or group_ids:
         unique_ids = list(dict.fromkeys(receiver_ids))  # preserve order, dedupe
-        receivers = NDIReceiver.query.filter(NDIReceiver.id.in_(unique_ids)).all()
+        receivers = access.query(NDIReceiver).filter(NDIReceiver.id.in_(unique_ids)).all()
         if body.get("receiver_ids"):
             missing = set(body["receiver_ids"]) - {r.id for r in receivers}
             if missing:
                 return _err(f"Unknown receiver ids: {sorted(missing)}")
     else:
-        receivers = NDIReceiver.query.all()
+        receivers = access.query(NDIReceiver).all()
+        if not receivers and not access.current().unrestricted:
+            return _err("You have no receivers to capture.")
 
     snap = Snapshot(
         name=name,
         description=(body.get("description") or "").strip()[:MAX_DESCRIPTION],
+        owner_user_id=access.current().owner_id,
     )
     db.session.add(snap)
     db.session.flush()  # get snap.id
@@ -89,7 +109,7 @@ def create_snapshot():
 
 @snapshots_api_bp.route("/snapshots/<int:snap_id>", methods=["GET"])
 def get_snapshot(snap_id: int):
-    snap = Snapshot.query.get_or_404(snap_id)
+    snap = access.fetch(Snapshot, snap_id)
     return jsonify(snap.to_dict(include_entries=True))
 
 
@@ -100,11 +120,11 @@ def recall_snapshot(snap_id: int):
     Optional body: {"receiver_ids": [1,2]} to restore only a subset.
     Skips offline devices and entries with empty source_name.
     """
-    snap = Snapshot.query.get_or_404(snap_id)
+    snap = access.fetch(Snapshot, snap_id)
     body = request.get_json(silent=True) or {}
     filter_ids = set(body.get("receiver_ids", []))
 
-    entries = snap.entries
+    entries = access.current().entries(snap)
     if filter_ids:
         entries = [e for e in entries if e.receiver_id in filter_ids]
 
@@ -169,7 +189,9 @@ def recall_snapshot(snap_id: int):
 
 @snapshots_api_bp.route("/snapshots/<int:snap_id>", methods=["DELETE"])
 def delete_snapshot(snap_id: int):
-    snap = Snapshot.query.get_or_404(snap_id)
+    snap, error = _editable(snap_id)
+    if error:
+        return error
     db.session.delete(snap)
     db.session.commit()
     return jsonify({"deleted": snap_id})
@@ -178,15 +200,20 @@ def delete_snapshot(snap_id: int):
 @snapshots_api_bp.route("/snapshots/<int:snap_id>/entries/<int:entry_id>", methods=["PATCH"])
 def update_entry(snap_id: int, entry_id: int):
     """Update the saved source_name on a single snapshot entry."""
-    Snapshot.query.get_or_404(snap_id)
-    entry = SnapshotEntry.query.filter_by(id=entry_id, snapshot_id=snap_id).first_or_404()
+    snap, error = _editable(snap_id)
+    error = error or _source_edit_error()
+    if error:
+        return error
+    entry = next((e for e in access.current().entries(snap) if e.id == entry_id), None)
+    if entry is None:
+        return _err("Unknown entry", 404)
     body = request.get_json(silent=True) or {}
     entry.source_name = str(body.get("source_name", "")).strip()
     db.session.commit()
     return jsonify(entry.to_dict())
 
 
-def _entries_from_body(snap_id: int, body: dict):
+def _entries_from_body(snap: Snapshot, body: dict):
     """Resolve body['entry_ids'] to this snapshot's entries, or an error response."""
     raw_ids = body.get("entry_ids")
     if not isinstance(raw_ids, list) or not raw_ids:
@@ -196,10 +223,7 @@ def _entries_from_body(snap_id: int, body: dict):
     except (TypeError, ValueError):
         return None, _err("entry_ids must be a list of integers")
 
-    entries = SnapshotEntry.query.filter(
-        SnapshotEntry.snapshot_id == snap_id,
-        SnapshotEntry.id.in_(entry_ids),
-    ).all()
+    entries = [e for e in access.current().entries(snap) if e.id in set(entry_ids)]
     missing = set(entry_ids) - {e.id for e in entries}
     if missing:
         return None, _err(f"Unknown entry ids: {sorted(missing)}")
@@ -209,9 +233,12 @@ def _entries_from_body(snap_id: int, body: dict):
 @snapshots_api_bp.route("/snapshots/<int:snap_id>/entries", methods=["PATCH"])
 def bulk_update_entries(snap_id: int):
     """Set the same saved source_name on multiple snapshot entries at once."""
-    snap = Snapshot.query.get_or_404(snap_id)
+    snap, error = _editable(snap_id)
+    error = error or _source_edit_error()
+    if error:
+        return error
     body = request.get_json(silent=True) or {}
-    entries, error = _entries_from_body(snap_id, body)
+    entries, error = _entries_from_body(snap, body)
     if error:
         return error
 
@@ -229,9 +256,11 @@ def bulk_update_entries(snap_id: int):
 @snapshots_api_bp.route("/snapshots/<int:snap_id>/entries", methods=["DELETE"])
 def bulk_delete_entries(snap_id: int):
     """Remove receivers (entries) from a snapshot."""
-    snap = Snapshot.query.get_or_404(snap_id)
+    snap, error = _editable(snap_id)
+    if error:
+        return error
     body = request.get_json(silent=True) or {}
-    entries, error = _entries_from_body(snap_id, body)
+    entries, error = _entries_from_body(snap, body)
     if error:
         return error
 
@@ -243,5 +272,5 @@ def bulk_delete_entries(snap_id: int):
     return jsonify({
         "snapshot": snap.name,
         "deleted": deleted_ids,
-        "entry_count": len(snap.entries),
+        "entry_count": snap.entry_count,
     })

@@ -23,6 +23,7 @@ from app.routes._helpers import (
     valid_name,
     MAX_DESCRIPTION,
 )
+from app.services import access
 from app.services.audit_log import device_error, group_source_sent, source_changed, source_change_failed
 from app.services.birddog_client import client_from_receiver, run_async
 
@@ -33,7 +34,7 @@ _DEFAULT_COLOR = "#0d6efd"
 
 @groups_api_bp.route("/groups", methods=["GET"])
 def list_groups():
-    groups = ReceiverGroup.query.order_by(ReceiverGroup.name).all()
+    groups = access.query(ReceiverGroup).order_by(ReceiverGroup.name).all()
     return jsonify([g.to_dict() for g in groups])
 
 
@@ -58,7 +59,7 @@ def create_group():
 
 @groups_api_bp.route("/groups/<int:group_id>", methods=["GET"])
 def get_group(group_id: int):
-    group = ReceiverGroup.query.get_or_404(group_id)
+    group = access.fetch(ReceiverGroup, group_id)
     return jsonify(group.to_dict(include_receivers=True))
 
 
@@ -131,7 +132,7 @@ def remove_from_group(group_id: int):
 @groups_api_bp.route("/groups/<int:group_id>/source", methods=["POST"])
 def set_group_source(group_id: int):
     """Send the same NDI source to every online receiver in the group concurrently."""
-    group = ReceiverGroup.query.get_or_404(group_id)
+    group = access.fetch(ReceiverGroup, group_id)
     body = request.get_json(silent=True) or {}
     source_name = (body.get("source_name") or "").strip()
     if not source_name:

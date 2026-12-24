@@ -6,6 +6,51 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.0] — 2026-12-23
+
+Per-user access: limit an account to chosen receivers and chosen actions.
+
+### Added
+- **Access page** (`/access`, admins only) and `/api/access/users`. Each shared
+  account is a Full operator, Limited, or has No access. A Limited user gets
+  receivers directly, by group or by layout, plus separate rights for changing
+  sources, restarting, device settings, snapshots and schedules. See
+  [User access](README.md#user-access).
+- Limited users are held to an allow-list of endpoints, so a new route is closed
+  to them until it is listed. Anything outside their receivers answers 404.
+- Schedules created by a Limited user re-check that user's access each time they
+  fire and while they enforce.
+  Full operators see whose limits apply when editing one, and can lift them.
+- Fixed: the syslog audit log and Leash's own warnings were switched off at every
+  startup by the database migration step.
+- `docs/HTTPS.md`: how to put Leash behind HTTPS. The service reads its listen
+  address from `LEASH_BIND` (run `install.sh` again to get this).
+- Behind a proxy, the login limit and the sign-in log use the real client
+  address instead of counting everyone as one.
+- "See IP addresses" right: without it, a Limited user gets no receiver addresses
+  on any page or from the API.
+- `ACCESS_CHANGED` and `ACCESS_DENIED` audit events.
+- First automated tests (`tests/`).
+
+### Changed
+- **An account with `is_app_user` no longer gets full control by default.**
+  Accounts that have it when this version first starts are kept as Full
+  operators; accounts enabled later have no access until an admin sets them up.
+- Admin-only API endpoints answer 403 JSON to a non-admin GET instead of a
+  redirect.
+- Two new nullable columns and four new tables, added by the automatic migration.
+- **Needs Python 3.10 or later.** Security updates: aiohttp 3.14.5, Werkzeug 3.1.9,
+  Flask 3.1.3, python-dotenv 1.2.4. Run `pip install -r requirements.txt` when
+  upgrading.
+
+### Fixed
+- The snapshot lists show how many receivers each snapshot has; the number was
+  blank.
+- `requirements.txt` keeps SQLAlchemy below 2.1, which switched the default
+  Postgres driver to one Leash doesn't install.
+
+---
+
 ## [1.5.1] — 2026-12-08
 
 Shared sign-in now really is shared with the sister apps (QSYSRadio, Spot,

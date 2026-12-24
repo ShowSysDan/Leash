@@ -175,3 +175,12 @@ def project_cue_changed(name: str, code: str, active: bool, via: str) -> None:
 def project_manual(viewers: list, source: str | None, succeeded: int, attempted: int) -> None:
     _log.info("PROJECT_MANUAL viewers=%s source=%r succeeded=%d attempted=%d actor=%s",
               ",".join(str(v) for v in viewers), source or "stop", succeeded, attempted, _actor())
+
+
+def access_denied(endpoint: str, path: str) -> None:
+    _log.warning("ACCESS_DENIED endpoint=%s path=%r actor=%s", endpoint, path, _actor())
+
+
+def access_changed(user_id: int, username: str, before: str, after: str) -> None:
+    _log.warning("ACCESS_CHANGED user=%r user_id=%d from=[%s] to=[%s] actor=%s",
+                 username, user_id, before, after, _actor())

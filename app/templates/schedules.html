@@ -42,6 +42,7 @@
     {% endif %}
   </div>
   <div class="mc-actions">
+    {% if access.can_edit(s) %}
     <button class="btn btn-sm {% if s.enabled %}btn-success{% else %}btn-outline-secondary{% endif %} btn-toggle-sched"
             data-sched-id="{{ s.id }}">
       <i class="bi bi-{% if s.enabled %}check-circle-fill{% else %}pause-circle{% endif %} me-1"></i>
@@ -63,7 +64,8 @@
             data-time="{{ s.time_of_day }}"
             data-enabled="{{ 'true' if s.enabled else 'false' }}"
             data-persistent="{{ 'true' if s.persistent else 'false' }}"
-            data-persist-minutes="{{ s.persist_minutes }}">
+            data-persist-minutes="{{ s.persist_minutes }}"
+            data-limited-to="{{ s.limited_to() or '' }}">
       <i class="bi bi-pencil"></i>
     </button>
     <button class="btn btn-sm btn-outline-info btn-duplicate-sched"
@@ -74,6 +76,7 @@
             data-sched-id="{{ s.id }}" data-sched-name="{{ s.name }}">
       <i class="bi bi-trash"></i>
     </button>
+    {% endif %}
   </div>
 </div>
 {% endmacro %}
@@ -99,7 +102,8 @@
   <td><span class="font-monospace">{{ s.time_of_day }}</span></td>
   <td class="text-center">
     <button class="btn btn-xs {% if s.enabled %}btn-success{% else %}btn-outline-secondary{% endif %} btn-toggle-sched"
-            data-sched-id="{{ s.id }}" title="{{ 'Disable' if s.enabled else 'Enable' }}">
+            data-sched-id="{{ s.id }}" title="{{ 'Disable' if s.enabled else 'Enable' }}"
+            {% if not access.can_edit(s) %}disabled{% endif %}>
       <i class="bi bi-{% if s.enabled %}check-circle-fill{% else %}pause-circle{% endif %}"></i>
     </button>
   </td>
@@ -110,10 +114,12 @@
       <span class="badge bg-success enforcement-badge" data-enforcing-until="{{ s.enforcing_until.isoformat() }}">
         <i class="bi bi-shield-check me-1"></i>{{ mins_left }} min left
       </span>
+      {% if access.can_edit(s) %}
       <button class="btn btn-xs btn-outline-warning ms-1 btn-stop-enforcement"
               data-sched-id="{{ s.id }}" title="Stop enforcement now">
         <i class="bi bi-stop-circle"></i>
       </button>
+      {% endif %}
     {% else %}
       <span class="text-muted small"><i class="bi bi-shield me-1"></i>{{ s.persist_minutes }} min window</span>
     {% endif %}
@@ -129,6 +135,7 @@
     {% endif %}
   </td>
   <td class="text-end">
+    {% if access.can_edit(s) %}
     <div class="d-flex gap-1 justify-content-end">
       <button class="btn btn-xs btn-outline-secondary btn-edit-sched"
               data-sched-id="{{ s.id }}"
@@ -142,6 +149,7 @@
               data-enabled="{{ 'true' if s.enabled else 'false' }}"
               data-persistent="{{ 'true' if s.persistent else 'false' }}"
               data-persist-minutes="{{ s.persist_minutes }}"
+              data-limited-to="{{ s.limited_to() or '' }}"
               title="Edit">
         <i class="bi bi-pencil"></i>
       </button>
@@ -156,6 +164,7 @@
         <i class="bi bi-trash"></i>
       </button>
     </div>
+    {% endif %}
   </td>
 </tr>
 {% endmacro %}
@@ -177,11 +186,13 @@
     <label class="btn btn-outline-secondary" for="view-week"><i class="bi bi-calendar-week me-1"></i>Week</label>
   </div>
 
+  {% if access.can('schedules_create') %}
   <div class="ms-auto">
     <button class="btn btn-sm btn-outline-success" id="btn-add-schedule">
       <i class="bi bi-plus-circle me-1"></i>Add Schedule
     </button>
   </div>
+  {% endif %}
 </div>
 
 <p class="text-muted small mb-3">
@@ -403,6 +414,17 @@
         <div class="form-check form-switch">
           <input class="form-check-input" type="checkbox" id="sched-enabled" checked>
           <label class="form-check-label" for="sched-enabled">Enabled</label>
+        </div>
+
+        <div class="alert alert-info py-2 small mt-3 mb-0" id="sched-limit" style="display:none">
+          <div>This schedule belongs to <strong id="sched-limit-name"></strong> and only controls
+            what they may control when it runs. Picking another snapshot lifts that limit.</div>
+          <div class="form-check mt-1">
+            <input class="form-check-input" type="checkbox" id="sched-lift-limit">
+            <label class="form-check-label" for="sched-lift-limit">
+              Lift the limit: run on every receiver in the snapshot
+            </label>
+          </div>
         </div>
       </div>
       <div class="modal-footer">

@@ -173,7 +173,12 @@
     editBtn.setAttribute('data-time', s.time_of_day);
     editBtn.setAttribute('data-enabled', s.enabled);
     editBtn.setAttribute('data-persistent', s.persistent);
+    editBtn.setAttribute('data-limited-to', s.limited_to || '');
     editBtn.setAttribute('data-persist-minutes', s.persist_minutes);
+    // The phone view has its own edit button for the same schedule.
+    document.querySelectorAll(`.btn-edit-sched[data-sched-id="${s.id}"]`).forEach(b => {
+      Object.assign(b.dataset, editBtn.dataset);
+    });
     actionsWrap.appendChild(editBtn);
 
     const dupBtn = h('button', {
@@ -217,8 +222,12 @@
   // for "duplicate & reschedule"; cleared otherwise.
   let duplicateOf = null;
 
+  let loadedSnapshotId = null;   // to notice when someone else changed it meanwhile
+
   function clearModal() {
     duplicateOf = null;
+    loadedSnapshotId = null;
+    document.querySelector('#sched-snapshot option[data-hidden]')?.remove();
     document.getElementById('sched-edit-id').value = '';
     document.getElementById('schedule-modal-title').textContent = 'Add Schedule';
     document.getElementById('sched-name').value = '';
@@ -232,7 +241,15 @@
     document.getElementById('sched-persist-minutes').value = '60';
     document.getElementById('persist-options').style.display = 'none';
     document.querySelectorAll('.day-check').forEach(cb => { cb.checked = false; });
+    setLimit('');
     applyModeUI('weekly');
+  }
+
+  // Shown to full users when the schedule follows a limited user's access.
+  function setLimit(owner) {
+    document.getElementById('sched-limit').style.display = owner ? '' : 'none';
+    document.getElementById('sched-limit-name').textContent = owner;
+    document.getElementById('sched-lift-limit').checked = false;
   }
 
   function openEditModal(btn) {
@@ -240,9 +257,18 @@
     document.getElementById('schedule-modal-title').textContent = 'Edit Schedule';
     document.getElementById('sched-edit-id').value = btn.dataset.schedId;
     document.getElementById('sched-name').value = btn.dataset.name;
-    document.getElementById('sched-snapshot').value = btn.dataset.snapshotId;
+    loadedSnapshotId = parseInt(btn.dataset.snapshotId) || null;
+    const snapSel = document.getElementById('sched-snapshot');
+    snapSel.value = btn.dataset.snapshotId;
+    if (loadedSnapshotId && !snapSel.value) {   // in use, but no longer visible to this user
+      const opt = new Option('(current snapshot)', loadedSnapshotId);
+      opt.dataset.hidden = '1';
+      snapSel.add(opt);
+      snapSel.value = String(loadedSnapshotId);
+    }
     document.getElementById('sched-time').value = btn.dataset.time;
     document.getElementById('sched-enabled').checked = btn.dataset.enabled === 'true';
+    setLimit(btn.dataset.limitedTo || '');
 
     const mode = btn.dataset.mode || 'weekly';
     document.getElementById('sched-mode').value = mode;
@@ -292,6 +318,7 @@
       persistent,
       persist_minutes: persistMins,
     };
+    if (document.getElementById('sched-lift-limit').checked) body.lift_limit = true;
 
     if (mode === 'once') {
       body.run_date = runDate;
@@ -306,6 +333,7 @@
       method = 'POST';
     } else if (editId) {
       url = `/api/schedules/${editId}`;
+      body.loaded_snapshot_id = loadedSnapshotId;
       method = 'PUT';
     } else {
       url = '/api/schedules';
@@ -407,6 +435,7 @@
       if (!editBtn) return;
       openEditModal(editBtn);
       duplicateOf = this.dataset.schedId;
+      setLimit('');   // a copy belongs to whoever makes it
       document.getElementById('sched-edit-id').value = '';
       document.getElementById('schedule-modal-title').textContent = 'Duplicate & Reschedule';
       const nameInput = document.getElementById('sched-name');
@@ -543,6 +572,7 @@
     // Past-events table was hidden but the row still exists — same selector covers it.
     // If for some reason the row is absent (e.g. page hasn't fetched it), fall back to a fetch.
     fetch(`/api/schedules/${id}`).then(r => r.json()).then(s => {
+      if (!s.can_edit) { window.Leash.toast(`"${s.name}" can only be changed by its creator`, 'info'); return; }
       const fake = { dataset: {
         schedId: String(s.id),
         name: s.name,
@@ -555,12 +585,14 @@
         enabled: String(s.enabled),
         persistent: String(s.persistent),
         persistMinutes: String(s.persist_minutes),
+        limitedTo: s.limited_to || '',
       }};
       openEditModal(fake);
     });
   }
 
   function openCreateForDate(dateStr, timeStr) {
+    if (!document.getElementById('btn-add-schedule')) return;   // no permission to create
     clearModal();
     document.getElementById('sched-mode').value = 'once';
     applyModeUI('once');
@@ -722,7 +754,8 @@
     if (!occ.enabled) cls.push('disabled');
     if (occ.is_past) cls.push('past');
     if (occ.persistent) cls.push('persistent');
-    if (occ.schedule_mode === 'once') cls.push('draggable');
+    const canDrag = occ.schedule_mode === 'once' && occ.can_edit;
+    if (canDrag) cls.push('draggable');
     pill.className = cls.join(' ');
     pill.title = eventTooltip(occ);
     pill.dataset.scheduleId = occ.schedule_id;
@@ -743,7 +776,7 @@
       openEditForScheduleId(occ.schedule_id);
     });
 
-    if (occ.schedule_mode === 'once') {
+    if (canDrag) {
       pill.draggable = true;
       pill.addEventListener('dragstart', e => {
         dragState.scheduleId = occ.schedule_id;
@@ -914,7 +947,7 @@
       openEditForScheduleId(occ.schedule_id);
     });
 
-    block.draggable = true;
+    block.draggable = occ.can_edit;
     block.addEventListener('dragstart', e => {
       dragState.scheduleId = occ.schedule_id;
       dragState.mode = occ.schedule_mode;

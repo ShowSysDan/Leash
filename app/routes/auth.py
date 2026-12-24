@@ -30,6 +30,8 @@ from flask import (
 from werkzeug.security import check_password_hash
 
 from app.extensions import limiter
+from app.services import access
+from app.services.audit_log import access_denied
 from app.services.auth_service import (
     dummy_password_check,
     get_user_by_username,
@@ -44,6 +46,8 @@ _PUBLIC_ENDPOINTS = frozenset({"auth.login", "auth.login_post", "auth.logout", "
 
 # Access is gated by two independent per-user flags on the shared users table:
 #   * is_app_user  — the login gate; any account with this set may log in.
+#                    What it may do after that is Leash's own business: see
+#                    app/services/access.py.
 #   * is_app_admin — marks an administrator of the shared app. Captured into
 #                    the session and exposed via admin_required / templates so
 #                    individual pages can be locked down to admins. The two
@@ -65,6 +69,10 @@ _SAFE_API_CONTENT_TYPES = ("application/json",)
 
 def _auth_enabled() -> bool:
     return bool(current_app.config.get("AUTH_DB_SCHEMA", "").strip())
+
+
+def _wants_json() -> bool:
+    return request.is_json or request.path.startswith("/api/")
 
 
 def _is_public_endpoint() -> bool:
@@ -178,7 +186,7 @@ def admin_required(f):
     @wraps(f)
     def _admin_check(*args, **kwargs):
         if _auth_enabled() and not (g.get("current_user") or {}).get("is_app_admin"):
-            if request.is_json:
+            if _wants_json():
                 return jsonify({"error": "Admin access required"}), 403
             flash("You need admin access to do that.", "danger")
             return redirect(url_for("main.index"))
@@ -201,7 +209,7 @@ def _register_before_request(app) -> None:
             verdict = _current_verdict()
         except _AuthDBDown:
             logger.error("auth: user directory unreachable — refusing %s", request.path)
-            if request.is_json or request.path.startswith("/api/"):
+            if _wants_json():
                 return jsonify({"error": "Sign-in unavailable"}), 503
             return "Sign-in is unavailable: Leash cannot read the user directory.", 503
         if verdict is None:
@@ -211,7 +219,7 @@ def _register_before_request(app) -> None:
         if not verdict["allowed"]:
             logger.warning("auth: %r has no Leash access (is_app_user not set)", session.get("username"))
             msg = "Your account does not have access to Leash. Ask an administrator to enable it."
-            if request.is_json or request.path.startswith("/api/"):
+            if _wants_json():
                 return jsonify({"error": msg}), 403
             return render_template("login.html", next="", denied=msg), 403
 
@@ -223,6 +231,22 @@ def _register_before_request(app) -> None:
             "is_app_admin": bool(verdict["admin"]),
             "must_change_password": bool(verdict["must_change_password"]),
         }
+
+        g.access = acc = access.load(verdict["uid"], bool(verdict["admin"]))
+        if acc.level == "none":
+            logger.warning("auth: %r has no Leash access profile", session.get("username"))
+            msg = "Your account has no access to Leash yet. Ask a Leash administrator to set it up."
+            if _wants_json():
+                return jsonify({"error": msg}), 403
+            return render_template("login.html", next="", denied=msg), 403
+        # endpoint None = unknown URL; let Flask answer 404/405.
+        if request.endpoint and not acc.allows(request.endpoint):
+            access_denied(request.endpoint, request.path)
+            msg = "You don't have permission to do that."
+            if _wants_json():
+                return jsonify({"error": msg}), 403
+            flash(msg, "danger")
+            return redirect(url_for("main.index"))
 
     @app.before_request
     def _csrf_check():
@@ -263,6 +287,7 @@ def _register_before_request(app) -> None:
     def _inject_auth():
         return {
             "current_user": g.get("current_user") or {},
+            "access": access.current(),
             "auth_enabled": _auth_enabled(),
             "auth_forgot_url": current_app.config.get("AUTH_FORGOT_PASSWORD_URL", ""),
         }

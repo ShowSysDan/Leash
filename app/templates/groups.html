@@ -6,11 +6,13 @@
   <h4 class="mb-0 text-light"><i class="bi bi-tags me-2"></i>Groups
     <span class="badge bg-secondary ms-1">{{ groups|length }}</span>
   </h4>
+  {% if access.unrestricted %}
   <div class="ms-auto">
     <button class="btn btn-sm btn-outline-success" data-bs-toggle="modal" data-bs-target="#createGroupModal">
       <i class="bi bi-plus-circle me-1"></i>New Group
     </button>
   </div>
+  {% endif %}
 </div>
 
 <p class="text-muted small mb-3">
@@ -32,6 +34,7 @@
         <span class="group-swatch" style="background:{{ group.color }}"></span>
         <strong>{{ group.name }}</strong>
         <span class="badge bg-secondary ms-1">{{ group.receivers|length }}</span>
+        {% if access.unrestricted %}
         <div class="ms-auto d-flex gap-1">
           <button class="btn btn-xs btn-outline-secondary btn-edit-group"
                   data-group-id="{{ group.id }}"
@@ -47,12 +50,14 @@
             <i class="bi bi-trash"></i>
           </button>
         </div>
+        {% endif %}
       </div>
       <div class="card-body pb-2">
         {% if group.description %}
         <p class="text-muted small mb-2">{{ group.description }}</p>
         {% endif %}
 
+        {% if access.can('sources_route') %}
         <!-- Send source to all -->
         <div class="input-group input-group-sm mb-3">
           <select class="form-select group-source-select" data-group-id="{{ group.id }}">
@@ -66,6 +71,8 @@
           </button>
         </div>
 
+        {% endif %}
+
         <!-- Members -->
         <div class="group-members" id="members-{{ group.id }}">
           {% if group.receivers %}
@@ -76,12 +83,14 @@
                   data-receiver-id="{{ r.id }}"
                   data-group-id="{{ group.id }}">
               <span class="status-dot status-{{ r.status }} me-1" style="width:6px;height:6px;"></span>
-              {{ r.hostname or r.ip_short }}
+              {{ r.hostname or r.fallback_name }}
+              {% if access.unrestricted %}
               <button type="button" class="btn-close btn-close-white ms-1 btn-remove-member"
                       style="font-size:0.5rem;"
                       data-receiver-id="{{ r.id }}"
                       data-group-id="{{ group.id }}"
                       aria-label="Remove"></button>
+              {% endif %}
             </span>
             {% endfor %}
           </div>
@@ -90,11 +99,14 @@
           {% endif %}
         </div>
       </div>
+      {% if access.can('snapshots_create') %}
       <div class="card-footer py-2 d-flex gap-1">
+        {% if access.unrestricted %}
         <button class="btn btn-xs btn-outline-secondary flex-fill btn-manage-members"
                 data-group-id="{{ group.id }}" data-group-name="{{ group.name }}">
           <i class="bi bi-person-plus me-1"></i>Manage Members
         </button>
+        {% endif %}
         <button class="btn btn-xs btn-outline-info flex-fill btn-snapshot-group"
                 data-group-id="{{ group.id }}"
                 data-group-name="{{ group.name }}"
@@ -103,12 +115,14 @@
           <i class="bi bi-camera me-1"></i>Save Snapshot
         </button>
       </div>
+      {% endif %}
     </div>
   </div>
   {% endfor %}
 </div>
 {% endif %}
 
+{% if access.unrestricted %}
 <!-- Create Group Modal -->
 <div class="modal fade" id="createGroupModal" tabindex="-1">
   <div class="modal-dialog">
@@ -181,6 +195,7 @@
   </div>
 </div>
 
+{% endif %}
 <!-- Save Group Snapshot Modal -->
 <div class="modal fade" id="snapshotGroupModal" tabindex="-1">
   <div class="modal-dialog">
@@ -217,6 +232,7 @@
   </div>
 </div>
 
+{% if access.unrestricted %}
 <!-- Manage Members Modal -->
 <div class="modal fade" id="membersModal" tabindex="-1">
   <div class="modal-dialog modal-lg modal-fullscreen-sm-down">
@@ -236,8 +252,8 @@
               <input type="checkbox" class="form-check-input mm-recv-check"
                      data-receiver-id="{{ r.id }}" value="{{ r.id }}">
               <span class="status-dot status-{{ r.status }}"></span>
-              <span class="text-truncate small">{{ r.hostname or r.ip_short }}</span>
-              <small class="text-muted ms-auto">{{ r.ip_short }}</small>
+              <span class="text-truncate small">{{ r.hostname or r.fallback_name }}</span>
+              <small class="text-muted ms-auto">{{ r.shown_ip_short or '' }}</small>
             </label>
           </div>
           {% endfor %}
@@ -250,6 +266,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}

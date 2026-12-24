@@ -40,11 +40,13 @@ Type=simple
 User=${RUN_USER}
 Group=${RUN_USER}
 WorkingDirectory=${APP_DIR}
+# Default; .env can override it (see docs/HTTPS.md)
+Environment=LEASH_BIND=0.0.0.0:5000
 EnvironmentFile=${APP_DIR}/.env
 ExecStart=${APP_DIR}/venv/bin/gunicorn \\
     --workers 1 \\
     --threads 4 \\
-    --bind 0.0.0.0:5000 \\
+    --bind \${LEASH_BIND} \\
     --timeout 120 \\
     --access-logfile - \\
     --error-logfile - \\

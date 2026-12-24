@@ -27,6 +27,7 @@ from app.routes._helpers import (
     valid_name,
     MAX_DESCRIPTION,
 )
+from app.services import access
 
 layouts_api_bp = Blueprint("layouts_api", __name__)
 
@@ -104,7 +105,7 @@ def _delete_layout_group(layout_name: str) -> None:
 
 @layouts_api_bp.route("/layouts", methods=["GET"])
 def list_layouts():
-    layouts = Layout.query.order_by(Layout.sort_order, Layout.name).all()
+    layouts = access.query(Layout).order_by(Layout.sort_order, Layout.name).all()
     return jsonify([l.to_dict() for l in layouts])
 
 
@@ -168,7 +169,7 @@ def reorder_layouts():
 
 @layouts_api_bp.route("/layouts/<int:layout_id>", methods=["GET"])
 def get_layout(layout_id: int):
-    layout = Layout.query.get_or_404(layout_id)
+    layout = access.fetch(Layout, layout_id)
     return jsonify(layout.to_dict(include_positions=True))
 
 

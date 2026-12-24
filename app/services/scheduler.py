@@ -298,6 +298,7 @@ def _do_recall(app, schedule_id: int) -> None:
     """Execute a scheduled snapshot recall inside an app context."""
     from app import db
     from app.models import NDIReceiver, ScheduledRecall
+    from app.services import access
     from app.services.audit_log import device_error, snapshot_recalled, snapshot_source_changed
     from app.services.birddog_client import client_from_receiver, run_async
 
@@ -315,11 +316,24 @@ def _do_recall(app, schedule_id: int) -> None:
             db.session.commit()
             return
 
+        # A schedule made by a restricted user only does what that user may
+        # still do right now.
+        entries = access.for_owner(sched.owner_user_id).entries(snap)
+        blocked = len(snap.entries) - len(entries)
+        if blocked and not entries:
+            logger.warning("Leash scheduler: %r blocked — owner (user_id=%s) no longer has access",
+                           sched.name, sched.owner_user_id)
+            sched.last_run = datetime.utcnow()
+            sched.enforcing_until = None
+            sched.last_result = "SKIPPED: its creator no longer has access to these receivers"
+            db.session.commit()
+            return
+
         cfg = app.config
         concurrency = cfg.get("RECALL_CONCURRENCY", 10)
 
         to_apply = [
-            e for e in snap.entries
+            e for e in entries
             if e.source_name and e.receiver and e.receiver.status != "offline"
         ]
 
@@ -380,6 +394,8 @@ def _do_recall(app, schedule_id: int) -> None:
             sched.last_result = f"OK: {len(ok_map)}/{len(to_apply)} succeeded"[:255]
         else:
             sched.last_result = "SKIPPED: no online receivers (enforcement will catch them)"[:255]
+        if blocked:
+            sched.last_result += f" ({blocked} left out: outside its creator's access)"
 
         # Arm enforcement window if persistent
         if sched.persistent and sched.persist_minutes:
@@ -464,6 +480,7 @@ def _enforce_persistent(app) -> None:
     with app.app_context():
         from app import db
         from app.models import NDIReceiver, ScheduledRecall
+        from app.services import access
         from app.services.audit_log import source_changed
         from app.services.birddog_client import (
             bulk_fetch_source,
@@ -489,9 +506,15 @@ def _enforce_persistent(app) -> None:
         active_sorted = sorted(active, key=lambda s: s.last_run or datetime.min)
         receiver_targets: dict[int, str] = {}
         for sched in active_sorted:
+            sched_id = sched.id
             if not sched.snapshot:
                 continue
-            for entry in sched.snapshot.entries:
+            try:
+                entries = access.for_owner(sched.owner_user_id).entries(sched.snapshot)
+            except Exception:
+                logger.exception("Enforcement: can't check the owner of schedule id=%d — skipping", sched_id)
+                continue
+            for entry in entries:
                 if entry.source_name:
                     receiver_targets[entry.receiver_id] = entry.source_name
 

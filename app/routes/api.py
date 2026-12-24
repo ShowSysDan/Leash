@@ -27,6 +27,7 @@ Source endpoints
 """
 import asyncio
 import logging
+import re
 from datetime import datetime
 
 import aiohttp
@@ -34,6 +35,7 @@ from flask import Blueprint, current_app, jsonify, request
 
 from app import db
 from app.models import DeviceEvent, NDIReceiver, NDISource, PTZCamera
+from app.services import access
 from app.services.audit_log import (
     device_error,
     receiver_added,
@@ -105,9 +107,25 @@ _ADDR_ERR = ("ip_last_octet must be a last octet (1–254), a partial address "
              "like 250.17, or a full IPv4 address")
 
 
+def _device_reply(data):
+    """What the device answered. Connection errors name its address, so users
+    who may not see addresses only get the status code."""
+    return data if access.current().can("receivers_ip") else None
+
+
+def _hide_address(event: dict) -> None:
+    """Blank the address in a history event, in full and as "248.83"."""
+    ip = event["ip_address"]
+    event["ip_address"] = None
+    if ip:
+        short = re.escape(".".join(ip.split(".")[-2:]))
+        event["detail"] = re.sub(rf"(?<!\d)(?:\d+\.\d+\.)?{short}(?!\d)", "(address hidden)",
+                                 event["detail"] or "")
+
+
 @api_bp.route("/receivers", methods=["GET"])
 def list_receivers():
-    receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     return jsonify([r.to_dict() for r in receivers])
 
 
@@ -143,7 +161,7 @@ def create_receiver():
 
 @api_bp.route("/receivers/<int:receiver_id>", methods=["GET"])
 def get_receiver(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     return jsonify(receiver.to_dict())
 
 
@@ -380,19 +398,22 @@ def scan():
 
 @api_bp.route("/receivers/<int:receiver_id>/source", methods=["POST"])
 def set_source(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     body = request.get_json(silent=True) or {}
     source_name = body.get("source_name", "").strip()
 
     if not source_name:
         return _err("source_name is required")
+    needed = "receivers_restart" if source_name == "Reboot" else "sources_route"
+    if not access.current().can(needed):
+        return _err("You don't have permission to do that.", 403)
 
     client = client_from_receiver(receiver, current_app.config)
     label = receiver.display_name
 
     if source_name == "Reboot":
         code, data = run_async(client.reboot())
-        return jsonify({"action": "reboot", "status": code, "response": data})
+        return jsonify({"action": "reboot", "status": code, "response": _device_reply(data)})
 
     old_source = receiver.current_source
     code, data = run_async(client.set_connect_to(source_name))
@@ -406,14 +427,14 @@ def set_source(receiver_id: int):
         device_error(receiver.ip_address, "set_source", code)
         source_change_failed(label, receiver.ip_address, source_name, code, via="ui")
 
-    return jsonify({"status": code, "response": data})
+    return jsonify({"status": code, "response": _device_reply(data)})
 
 
 @api_bp.route("/receivers/<int:receiver_id>/reboot", methods=["POST"])
 def reboot_receiver(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     code, data = run_async(client_from_receiver(receiver, current_app.config).reboot())
-    return jsonify({"status": code, "response": data})
+    return jsonify({"status": code, "response": _device_reply(data)})
 
 
 @api_bp.route("/receivers/bulk-reboot", methods=["POST"])
@@ -460,14 +481,14 @@ def bulk_reboot():
 
 @api_bp.route("/receivers/<int:receiver_id>/restart", methods=["POST"])
 def restart_receiver(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     code, data = run_async(client_from_receiver(receiver, current_app.config).restart())
-    return jsonify({"status": code, "response": data})
+    return jsonify({"status": code, "response": _device_reply(data)})
 
 
 @api_bp.route("/receivers/<int:receiver_id>/status", methods=["GET"])
 def poll_receiver_status(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     result = run_async(client_from_receiver(receiver, current_app.config).fetch_status())
 
     # Persist to DB
@@ -489,7 +510,7 @@ def poll_receiver_status(receiver_id: int):
 @api_bp.route("/receivers/bulk-reload", methods=["GET"])
 def bulk_reload():
     """Concurrently refresh status for every receiver and persist to DB."""
-    receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     if not receivers:
         return jsonify([])
 
@@ -528,24 +549,30 @@ def receiver_history(receiver_id: int):
     """Return up to ?limit=N (default 100, max 500) most recent device events.
 
     Includes any rows that match the receiver's current IP even if the
-    receiver_id FK was nulled out by a previous delete.
+    receiver_id FK was nulled out by a previous delete. Limited users don't get
+    those: the address may have belonged to a receiver they can't see.
     """
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     limit = max(1, min(int(request.args.get("limit", 100)), 500))
 
+    match = DeviceEvent.receiver_id == receiver_id
+    if access.current().unrestricted:
+        match = db.or_(match, DeviceEvent.ip_address == receiver.ip_address)
     events = (
         DeviceEvent.query
-        .filter(
-            db.or_(
-                DeviceEvent.receiver_id == receiver_id,
-                DeviceEvent.ip_address == receiver.ip_address,
-            )
-        )
+        .filter(match)
         .order_by(DeviceEvent.timestamp.desc())
         .limit(limit)
         .all()
     )
-    return jsonify([e.to_dict() for e in events])
+    out = [e.to_dict() for e in events]
+    if not access.current().unrestricted:
+        # "(via group:NAME)" / "(via snapshot:NAME)" may name things they can't see.
+        for e in out:
+            e["detail"] = re.sub(r"\bvia (\w+):.*", r"via \1)", e["detail"] or "", flags=re.S)
+            if not access.current().can("receivers_ip"):
+                _hide_address(e)
+    return jsonify(out)
 
 
 @api_bp.route("/receivers/<int:receiver_id>/settings/<group>", methods=["GET"])
@@ -553,7 +580,7 @@ def get_settings(receiver_id: int, group: str):
     if group not in SETTINGS_GROUPS:
         return _err(f"Unknown settings group '{group}'", 404)
 
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     getter_name, _ = SETTINGS_GROUPS[group]
     client = client_from_receiver(receiver, current_app.config)
     code, data = run_async(getattr(client, getter_name)())
@@ -569,7 +596,7 @@ def set_settings(receiver_id: int, group: str):
     if not setter_name:
         return _err(f"Settings group '{group}' is read-only", 405)
 
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     body = request.get_json(silent=True) or {}
     client = client_from_receiver(receiver, current_app.config)
 

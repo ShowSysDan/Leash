@@ -33,7 +33,7 @@
             <i class="bi bi-grid-3x3-gap me-1"></i>Receivers
           </a>
         </li>
-        {% if config.CAMERAS_ENABLED %}
+        {% if config.CAMERAS_ENABLED and access.unrestricted %}
         <li class="nav-item">
           <a class="nav-link {% if 'camera' in (request.endpoint or '') %}active{% endif %}"
              href="{{ url_for('main.cameras') }}">
@@ -41,30 +41,39 @@
           </a>
         </li>
         {% endif %}
+        {% if access.unrestricted or access.group_ids %}
         <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.groups' %}active{% endif %}"
              href="{{ url_for('main.groups') }}">
             <i class="bi bi-tags me-1"></i>Groups
           </a>
         </li>
+        {% endif %}
+        {% if access.unrestricted or access.layout_ids %}
         <li class="nav-item">
           <a class="nav-link {% if 'layout' in (request.endpoint or '') %}active{% endif %}"
              href="{{ url_for('main.layouts') }}">
             <i class="bi bi-layout-three-columns me-1"></i>Layouts
           </a>
         </li>
+        {% endif %}
+        {% if access.allows('main.snapshots') %}
         <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.snapshots' %}active{% endif %}"
              href="{{ url_for('main.snapshots') }}">
             <i class="bi bi-camera me-1"></i>Snapshots
           </a>
         </li>
+        {% endif %}
+        {% if access.allows('main.sources') %}
         <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.sources' %}active{% endif %}"
              href="{{ url_for('main.sources') }}">
             <i class="bi bi-collection-play me-1"></i>Sources
           </a>
         </li>
+        {% endif %}
+        {% if access.allows('main.project') %}
         <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.project' %}active{% endif %}"
              href="{{ url_for('main.project') }}"
@@ -72,18 +81,32 @@
             <i class="bi bi-cast me-1"></i>Project
           </a>
         </li>
+        {% endif %}
+        {% if access.allows('main.schedules') %}
         <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.schedules' %}active{% endif %}"
              href="{{ url_for('main.schedules') }}">
             <i class="bi bi-calendar-event me-1"></i>Schedules
           </a>
         </li>
+        {% endif %}
+        {% if access.allows('main.settings') %}
         <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.settings' %}active{% endif %}"
              href="{{ url_for('main.settings') }}">
             <i class="bi bi-gear me-1"></i>Settings
           </a>
         </li>
+        {% endif %}
+        {% if auth_enabled and current_user.get('is_app_admin') %}
+        <li class="nav-item">
+          <a class="nav-link {% if request.endpoint == 'main.access_control' %}active{% endif %}"
+             href="{{ url_for('main.access_control') }}"
+             title="Choose what each user may control">
+            <i class="bi bi-shield-lock me-1"></i>Access
+          </a>
+        </li>
+        {% endif %}
         <li class="nav-item">
           <a class="nav-link {% if request.endpoint == 'main.operator' %}active{% endif %}"
              href="{{ url_for('main.operator') }}"
@@ -93,18 +116,24 @@
         </li>
       </ul>
       <div class="d-flex gap-2 flex-wrap align-items-center">
+        {% if access.unrestricted %}
         <button id="btn-scan" class="btn btn-sm btn-outline-primary" title="Scan the configured NDI ranges for BirdDog PLAY devices">
           <i class="bi bi-search me-1"></i>Scan Network
         </button>
+        {% endif %}
         <button id="btn-bulk-reload" class="btn btn-sm btn-outline-info" title="Reload all receiver status">
           <i class="bi bi-arrow-repeat me-1"></i>Reload All
         </button>
+        {% if access.unrestricted %}
         <button id="btn-discover" class="btn btn-sm btn-outline-warning" title="Discover NDI sources on network">
           <i class="bi bi-radar me-1"></i>Discover Sources
         </button>
+        {% endif %}
+        {% if access.unrestricted %}
         <button id="btn-reboot-all" class="btn btn-sm btn-outline-danger" title="Reboot all online decoders">
           <i class="bi bi-power me-1"></i>Reboot All
         </button>
+        {% endif %}
         {% if auth_enabled and current_user.get('username') %}
         <div class="dropdown">
           <button class="btn btn-sm btn-outline-secondary dropdown-toggle d-flex align-items-center gap-1"
@@ -113,6 +142,9 @@
             <span class="d-none d-md-inline">{{ current_user.get('display_name') or current_user.get('username') }}</span>
             {% if current_user.get('is_app_admin') %}
             <span class="badge bg-warning text-dark ms-1" style="font-size:0.6em">Admin</span>
+            {% elif not access.unrestricted %}
+            <span class="badge bg-secondary ms-1" style="font-size:0.6em"
+                  title="You can only control what an administrator has assigned to you">Limited</span>
             {% endif %}
           </button>
           <ul class="dropdown-menu dropdown-menu-end">
@@ -142,6 +174,7 @@
   </div>
 </nav>
 
+{% if access.unrestricted %}
 <!-- Reboot All confirmation modal -->
 <div class="modal fade" id="rebootAllModal" tabindex="-1">
   <div class="modal-dialog">
@@ -184,6 +217,7 @@
   </div>
 </div>
 
+{% endif %}
 <div id="toast-container" class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index:9999"></div>
 
 <main class="container-fluid py-3">

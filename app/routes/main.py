@@ -1,6 +1,9 @@
 from flask import Blueprint, abort, current_app, render_template
 
 from app.models import NDIReceiver, NDISource, PTZCamera, ProjectCue, ReceiverGroup, Layout, Snapshot, ScheduledRecall
+from app.routes._helpers import admin_required
+from app.routes.access_api import users_payload
+from app.services import access
 from app.services.settings_service import SETTINGS_SCHEMA, all_settings_dicts
 
 main_bp = Blueprint("main", __name__)
@@ -17,17 +20,17 @@ def _online_sources():
 
 @main_bp.route("/")
 def index():
-    receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     sources = _online_sources()
-    groups = ReceiverGroup.query.order_by(ReceiverGroup.name).all()
+    groups = access.query(ReceiverGroup).order_by(ReceiverGroup.name).all()
     return render_template("index.html", receivers=receivers, sources=sources, groups=groups)
 
 
 @main_bp.route("/receivers/<int:receiver_id>")
 def receiver_detail(receiver_id: int):
-    receiver = NDIReceiver.query.get_or_404(receiver_id)
+    receiver = access.fetch(NDIReceiver, receiver_id)
     sources = _online_sources()
-    groups = ReceiverGroup.query.order_by(ReceiverGroup.name).all()
+    groups = access.query(ReceiverGroup).order_by(ReceiverGroup.name).all()
     return render_template("receiver_detail.html", receiver=receiver, sources=sources, groups=groups)
 
 
@@ -40,31 +43,31 @@ def sources():
 
 @main_bp.route("/groups")
 def groups():
-    all_groups = ReceiverGroup.query.order_by(ReceiverGroup.name).all()
-    all_receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    all_groups = access.query(ReceiverGroup).order_by(ReceiverGroup.name).all()
+    all_receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     sources = _online_sources()
     return render_template("groups.html", groups=all_groups, receivers=all_receivers, sources=sources)
 
 
 @main_bp.route("/layouts")
 def layouts():
-    all_layouts = Layout.query.order_by(Layout.sort_order, Layout.name).all()
+    all_layouts = access.query(Layout).order_by(Layout.sort_order, Layout.name).all()
     return render_template("layouts.html", layouts=all_layouts)
 
 
 @main_bp.route("/layouts/<int:layout_id>")
 def layout_view(layout_id: int):
-    layout = Layout.query.get_or_404(layout_id)
-    all_receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    layout = access.fetch(Layout, layout_id)
+    all_receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     sources = _online_sources()
     return render_template("layout_view.html", layout=layout, receivers=all_receivers, sources=sources)
 
 
 @main_bp.route("/snapshots")
 def snapshots():
-    all_snaps = Snapshot.query.order_by(Snapshot.created_at.desc()).all()
-    all_receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
-    all_groups = ReceiverGroup.query.order_by(ReceiverGroup.name).all()
+    all_snaps = access.query(Snapshot).order_by(Snapshot.created_at.desc()).all()
+    all_receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
+    all_groups = access.query(ReceiverGroup).order_by(ReceiverGroup.name).all()
     sources = _online_sources()
     return render_template(
         "snapshots.html",
@@ -94,7 +97,7 @@ def camera_detail(camera_id: int):
 
 @main_bp.route("/schedules")
 def schedules():
-    all_schedules = ScheduledRecall.query.order_by(ScheduledRecall.time_of_day).all()
+    all_schedules = access.query(ScheduledRecall).order_by(ScheduledRecall.time_of_day).all()
     active = [s for s in all_schedules if not s.is_past()]
     # Most-recently-elapsed first so the latest history is at the top.
     past = sorted(
@@ -102,7 +105,7 @@ def schedules():
         key=lambda s: (s.run_date or s.end_date or s.last_run.date(), s.time_of_day),
         reverse=True,
     )
-    all_snapshots = Snapshot.query.order_by(Snapshot.name).all()
+    all_snapshots = access.query(Snapshot).order_by(Snapshot.name).all()
     all_cameras = PTZCamera.query.order_by(PTZCamera.index).all()
     return render_template(
         "schedules.html",
@@ -139,10 +142,10 @@ def operator():
     PTZ) and a sticky search bar. Same data as /, /snapshots, /groups,
     /cameras — just laid out for thumbs and one-tap actions.
     """
-    receivers = NDIReceiver.query.order_by(NDIReceiver.index).all()
+    receivers = access.query(NDIReceiver).order_by(NDIReceiver.index).all()
     sources = _online_sources()
-    groups = ReceiverGroup.query.order_by(ReceiverGroup.name).all()
-    snapshots = Snapshot.query.order_by(Snapshot.created_at.desc()).all()
+    groups = access.query(ReceiverGroup).order_by(ReceiverGroup.name).all()
+    snapshots = access.query(Snapshot).order_by(Snapshot.created_at.desc()).all()
     cameras = []
     if _cameras_enabled():
         cameras = PTZCamera.query.order_by(PTZCamera.index).all()
@@ -164,3 +167,19 @@ def settings():
     for s in settings_list:
         groups.setdefault(s["group"], []).append(s)
     return render_template("settings.html", setting_groups=groups)
+
+
+@main_bp.route("/access")
+@admin_required
+def access_control():
+    """Admin page: which users may control what."""
+    return render_template(
+        "access.html",
+        users=users_payload(),
+        capabilities=access.CAPABILITIES,
+        implies={c: sorted(access.expand_capabilities([c]) - {c}) for c in access.CAPABILITIES},
+        receivers=NDIReceiver.query.order_by(NDIReceiver.index).all(),
+        groups=ReceiverGroup.query.order_by(ReceiverGroup.name).all(),
+        layouts=Layout.query.order_by(Layout.sort_order, Layout.name).all(),
+        api_key_missing=not current_app.config.get("API_KEY"),
+    )

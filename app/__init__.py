@@ -76,8 +76,18 @@ def _auto_migrate(app: Flask) -> None:
         logger.info("Leash: applying pending migrations")
         upgrade()
     except Exception:
+        _enable_loggers()
         logger.exception("Leash: auto-migration failed — check the database connection")
         raise
+    _enable_loggers()
+
+
+def _enable_loggers() -> None:
+    """Alembic's logging setup switches off every logger that already exists,
+    including the audit log. Switch ours back on."""
+    for name, log in logging.root.manager.loggerDict.items():
+        if name.split(".")[0] in ("app", "leash") and isinstance(log, logging.Logger):
+            log.disabled = False
 
 
 def _schema_has_changes(app: Flask) -> bool:
@@ -100,6 +110,9 @@ def create_app(config_name: str = "default") -> Flask:
     cfg = config[config_name]
     if hasattr(cfg, "init_app"):
         cfg.init_app(app)
+
+    from app.services.proxy import TrustedProxyFix
+    app.wsgi_app = TrustedProxyFix(app.wsgi_app, app.config["TRUSTED_PROXY_IPS"])
 
     db.init_app(app)
     migrate.init_app(app, db)
@@ -133,6 +146,7 @@ def create_app(config_name: str = "default") -> Flask:
     from app.routes.schedules_api import schedules_api_bp
     from app.routes.settings_api import settings_api_bp
     from app.routes.project_api import project_api_bp
+    from app.routes.access_api import access_api_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
@@ -145,6 +159,7 @@ def create_app(config_name: str = "default") -> Flask:
     app.register_blueprint(schedules_api_bp, url_prefix="/api")
     app.register_blueprint(settings_api_bp, url_prefix="/api")
     app.register_blueprint(project_api_bp, url_prefix="/api")
+    app.register_blueprint(access_api_bp, url_prefix="/api")
 
     from app.__version__ import __version__
     app.config["LEASH_VERSION"] = __version__
@@ -155,8 +170,13 @@ def create_app(config_name: str = "default") -> Flask:
     with app.app_context():
         _auto_migrate(app)
         # Load DB-persisted settings into app.config (seeds defaults on first boot).
+        # Settings rows already present means this isn't a brand-new install.
+        from app.models import AppSetting
+        existing_install = AppSetting.query.first() is not None
         from app.services.settings_service import load_into_app as _load_settings
         _load_settings(app)
+        from app.services.access import bootstrap as _bootstrap_access
+        _bootstrap_access(app, existing_install)
         # Attach syslog handler now that SYSLOG_* settings are in app.config.
         from app.services.syslog_service import apply_syslog_config
         apply_syslog_config(app)

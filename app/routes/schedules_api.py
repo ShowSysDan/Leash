@@ -4,7 +4,10 @@ Schedules API
 GET    /api/schedules                       list all
 POST   /api/schedules                       create
 GET    /api/schedules/<id>                  get one
-PUT    /api/schedules/<id>                  update
+PUT    /api/schedules/<id>                  update; {"lift_limit": true} from a full user
+                                            stops it from following its creator's access.
+                                            Send "loaded_snapshot_id" (the snapshot when the
+                                            form was opened) to get 409 if it changed since
 DELETE /api/schedules/<id>                  delete
 PATCH  /api/schedules/<id>/toggle           flip enabled flag
 DELETE /api/schedules/<id>/enforcement      end an active enforcement window early
@@ -19,8 +22,19 @@ from flask import Blueprint, current_app, jsonify, request
 from app import db
 from app.models import PTZCamera, ScheduledRecall, Snapshot
 from app.routes._helpers import err as _err, valid_time_of_day, valid_name
+from app.services import access
 
 schedules_api_bp = Blueprint("schedules_api", __name__)
+
+
+def _editable(sched_id: int):
+    """(schedule, None), or (None, 403) when the user may see it but not change it."""
+    # Locked: two people changing owner and snapshot at the same moment could
+    # otherwise combine into a limited user's snapshot that runs without limits.
+    sched = access.fetch(ScheduledRecall, sched_id, lock=True)
+    if not access.current().can_edit(sched):
+        return None, _err("You can only change schedules you created.", 403)
+    return sched, None
 
 _VALID_DAYS = {"0", "1", "2", "3", "4", "5", "6"}
 _VALID_MODES = {"weekly", "once", "weekly_until"}
@@ -45,8 +59,12 @@ def _validate_days(body: dict) -> tuple[str | None, str | None]:
     return ",".join(sorted(set(days_list), key=int)), None
 
 
-def _validate_body(body: dict):
-    """Return (cleaned_data, error_string). error_string is None on success."""
+def _validate_body(body: dict, current_snapshot_id: int | None = None):
+    """Return (cleaned_data, error_string). error_string is None on success.
+
+    current_snapshot_id is accepted even if the user can no longer see that
+    snapshot, so they can still retime a schedule of their own that uses it.
+    """
     ok, name = valid_name(body.get("name"))
     if not ok:
         return None, "name is required (max 100 characters)"
@@ -78,6 +96,8 @@ def _validate_body(body: dict):
     stype = body.get("schedule_type", "ndi")
     if stype not in ("ndi", "camera"):
         return None, "schedule_type must be 'ndi' or 'camera'"
+    if stype == "camera" and not access.current().unrestricted:
+        return None, "You can only schedule snapshot recalls"
     if stype == "camera" and not current_app.config.get("CAMERAS_ENABLED", False):
         return None, "Camera support is disabled — only 'ndi' schedules can be created"
 
@@ -118,7 +138,8 @@ def _validate_body(body: dict):
             snap_id = int(snap_id_raw)
         except (TypeError, ValueError):
             return None, "snapshot_id must be an integer"
-        if not Snapshot.query.get(snap_id):
+        if snap_id != current_snapshot_id and access.query(Snapshot).filter(
+                Snapshot.id == snap_id).first() is None:
             return None, f"Snapshot {snap_id} not found"
         try:
             persist_minutes = int(body.get("persist_minutes", 60))
@@ -136,7 +157,7 @@ def _validate_body(body: dict):
 
 @schedules_api_bp.route("/schedules", methods=["GET"])
 def list_schedules():
-    schedules = ScheduledRecall.query.order_by(ScheduledRecall.time_of_day).all()
+    schedules = access.query(ScheduledRecall).order_by(ScheduledRecall.time_of_day).all()
     return jsonify([s.to_dict() for s in schedules])
 
 
@@ -147,7 +168,7 @@ def create_schedule():
     if err:
         return _err(err)
 
-    sched = ScheduledRecall(**data)
+    sched = ScheduledRecall(**data, owner_user_id=access.current().owner_id)
     db.session.add(sched)
     db.session.commit()
     return jsonify(sched.to_dict()), 201
@@ -155,17 +176,32 @@ def create_schedule():
 
 @schedules_api_bp.route("/schedules/<int:sched_id>", methods=["GET"])
 def get_schedule(sched_id: int):
-    sched = ScheduledRecall.query.get_or_404(sched_id)
+    sched = access.fetch(ScheduledRecall, sched_id)
     return jsonify(sched.to_dict())
 
 
 @schedules_api_bp.route("/schedules/<int:sched_id>", methods=["PUT"])
 def update_schedule(sched_id: int):
-    sched = ScheduledRecall.query.get_or_404(sched_id)
+    sched, error = _editable(sched_id)
+    if error:
+        return error
     body = request.get_json(silent=True) or {}
-    data, err = _validate_body(body)
+    # A page opened before someone picked another snapshot would silently put the
+    # old one back, and count as picking it.
+    if "loaded_snapshot_id" in body and body["loaded_snapshot_id"] != sched.snapshot_id:
+        return _err("Someone else changed this schedule's snapshot. Reload the page and try again.", 409)
+    data, err = _validate_body(body, sched.snapshot_id)
     if err:
         return _err(err)
+
+    # Picking the snapshot decides which receivers get switched, so whoever
+    # changes it becomes the owner: a restricted user's choice runs within their
+    # limits, a full user's without. Other edits leave the owner alone, so an
+    # admin fixing a typo doesn't lift a limited user's cap unawares.
+    acc = access.current()
+    if data.get("snapshot_id") != sched.snapshot_id or (
+            acc.unrestricted and body.get("lift_limit") is True):
+        sched.owner_user_id = acc.owner_id
 
     for k, v in data.items():
         setattr(sched, k, v)
@@ -176,7 +212,9 @@ def update_schedule(sched_id: int):
 
 @schedules_api_bp.route("/schedules/<int:sched_id>", methods=["DELETE"])
 def delete_schedule(sched_id: int):
-    sched = ScheduledRecall.query.get_or_404(sched_id)
+    sched, error = _editable(sched_id)
+    if error:
+        return error
     db.session.delete(sched)
     db.session.commit()
     return jsonify({"deleted": sched_id})
@@ -184,7 +222,9 @@ def delete_schedule(sched_id: int):
 
 @schedules_api_bp.route("/schedules/<int:sched_id>/toggle", methods=["PATCH"])
 def toggle_schedule(sched_id: int):
-    sched = ScheduledRecall.query.get_or_404(sched_id)
+    sched, error = _editable(sched_id)
+    if error:
+        return error
     sched.enabled = not sched.enabled
     sched.updated_at = datetime.utcnow()
     db.session.commit()
@@ -194,7 +234,9 @@ def toggle_schedule(sched_id: int):
 @schedules_api_bp.route("/schedules/<int:sched_id>/enforcement", methods=["DELETE"])
 def stop_enforcement(sched_id: int):
     """Manually end an active enforcement window early."""
-    sched = ScheduledRecall.query.get_or_404(sched_id)
+    sched, error = _editable(sched_id)
+    if error:
+        return error
     sched.enforcing_until = None
     sched.updated_at = datetime.utcnow()
     db.session.commit()
@@ -209,7 +251,7 @@ def duplicate_schedule(sched_id: int):
     Anything not provided is copied from the source. The clone starts disabled
     and never inherits run history or enforcement state.
     """
-    src = ScheduledRecall.query.get_or_404(sched_id)
+    src = access.fetch(ScheduledRecall, sched_id)
     body = request.get_json(silent=True) or {}
 
     new_name = (body.get("name") or "").strip() or f"{src.name} (copy)"
@@ -239,7 +281,7 @@ def duplicate_schedule(sched_id: int):
     if err:
         return _err(err)
 
-    clone = ScheduledRecall(**data)
+    clone = ScheduledRecall(**data, owner_user_id=access.current().owner_id)
     db.session.add(clone)
     db.session.commit()
     return jsonify(clone.to_dict()), 201
@@ -296,7 +338,7 @@ def list_occurrences():
     cameras_enabled = bool(current_app.config.get("CAMERAS_ENABLED", False))
 
     occurrences = []
-    for sched in ScheduledRecall.query.all():
+    for sched in access.query(ScheduledRecall).all():
         if sched.schedule_type == "camera" and not cameras_enabled:
             continue
         for occ_date in _expand_schedule(sched, start, end):
@@ -308,6 +350,7 @@ def list_occurrences():
                 "schedule_mode": sched.schedule_mode or "weekly",
                 "schedule_type": sched.schedule_type,
                 "enabled": sched.enabled,
+                "can_edit": access.current().can_edit(sched),
                 "is_past": occ_date < today,
                 "snapshot_name": sched.snapshot.name if sched.schedule_type == "ndi" and sched.snapshot else None,
                 "camera_name": sched.camera.display_name if sched.schedule_type == "camera" and sched.camera else None,
@@ -325,7 +368,9 @@ def reschedule(sched_id: int):
     For "weekly" / "weekly_until" schedules, accepts time_of_day only —
     changing days requires the full Edit modal (clearer UX).
     """
-    sched = ScheduledRecall.query.get_or_404(sched_id)
+    sched, error = _editable(sched_id)
+    if error:
+        return error
     body = request.get_json(silent=True) or {}
 
     new_date_raw = body.get("run_date")
