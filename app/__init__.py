@@ -86,7 +86,7 @@ def _enable_loggers() -> None:
     """Alembic's logging setup switches off every logger that already exists,
     including the audit log. Switch ours back on."""
     for name, log in logging.root.manager.loggerDict.items():
-        if name.split(".")[0] in ("app", "leash") and isinstance(log, logging.Logger):
+        if name.split(".")[0] in ("app", "leash", "theater_access") and isinstance(log, logging.Logger):
             log.disabled = False
 
 
@@ -114,6 +114,8 @@ def create_app(config_name: str = "default") -> Flask:
     from app.services.proxy import TrustedProxyFix
     app.wsgi_app = TrustedProxyFix(app.wsgi_app, app.config["TRUSTED_PROXY_IPS"])
 
+    from app.services.auth_service import limit_connect_wait
+    limit_connect_wait(app)
     db.init_app(app)
     migrate.init_app(app, db)
     limiter.init_app(app)
@@ -180,6 +182,9 @@ def create_app(config_name: str = "default") -> Flask:
         # Attach syslog handler now that SYSLOG_* settings are in app.config.
         from app.services.syslog_service import apply_syslog_config
         apply_syslog_config(app)
+        # After syslog, so that its first lines get there.
+        from app.services.auth_service import init_app_access
+        init_app_access(app)
 
     # Start the background scheduler — only in the real worker process, not
     # Flask's reloader monitor parent (which never serves requests).

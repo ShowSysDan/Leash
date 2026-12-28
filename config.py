@@ -68,6 +68,11 @@ class Config:
     # Set to the Postgres schema name where the shared users table lives.
     # Leave empty to disable authentication (dev/SQLite mode).
     AUTH_DB_SCHEMA = os.environ.get("AUTH_DB_SCHEMA", "")
+    # Who decides who gets in: 0 = the is_app_user / is_app_admin flags, and the
+    # log says what 321Theater would answer; 1 = 321Theater's Connected Apps.
+    APP_ACCESS_ENFORCE = os.environ.get("APP_ACCESS_ENFORCE", "")
+    # Leash's own address, shown in 321Theater's app list. Optional.
+    APP_URL = os.environ.get("APP_URL", "")
     # URL of the external auth app shown on login page and in password-change warnings.
     # Overridden at runtime by the DB setting AUTH_FORGOT_PASSWORD_URL.
     AUTH_FORGOT_PASSWORD_URL = os.environ.get("AUTH_FORGOT_PASSWORD_URL", "")

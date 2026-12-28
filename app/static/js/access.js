@@ -3,7 +3,7 @@
  * The server validates and enforces everything; this only edits the form.
  */
 document.addEventListener('DOMContentLoaded', () => {
-  const { users, implies, groups, layouts } = window.LEASH.access;
+  const { users, implies, groups, layouts, theaterDecides } = window.LEASH.access;
   const $ = id => document.getElementById(id);
   const form = $('ac-form');
   const list = $('ac-users');
@@ -17,7 +17,8 @@ document.addEventListener('DOMContentLoaded', () => {
     none:       ['No access', 'bg-secondary'],
     off:        ['Sign-in off', 'bg-secondary'],
   };
-  // Leash refuses any account without is_app_user, admins included.
+  // Leash refuses any account without is_app_user, admins included. When
+  // 321Theater decides, both flags hold its answer for Leash.
   const badgeOf = u => BADGES[!u.is_app_user ? 'off' : u.is_app_admin ? 'admin' : u.level];
   const boxes = name => Array.from(form.querySelectorAll(`input[name="${name}"]`));
   const checked = name => boxes(name).filter(b => b.checked).map(b => b.value);
@@ -61,6 +62,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let note = '';
     if (u.deleted) note = 'This account no longer exists in the shared user directory.';
+    else if (!u.is_app_user && theaterDecides) note = 'This account has no access to Leash in 321Theater '
+      + '(Settings → Connected Apps), so they can\'t use Leash.';
     else if (!u.is_app_user) note = 'App access is turned off for this account in the shared directory, so they can\'t use Leash.';
     else if (u.is_app_admin) note = 'This is an administrator in the shared directory, so they have full control. '
       + 'What you set here only applies if that is taken away.';
