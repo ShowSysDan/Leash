@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from flask.sessions import SessionInterface, SessionMixin
@@ -44,6 +45,8 @@ class DBSession(CallbackDict, SessionMixin):
         self.sid = sid
         self.new = new
         self.modified = False
+        # The store could not be read: not the same as "nobody is signed in".
+        self.db_down = False
 
 
 class DBSessionInterface(SessionInterface):
@@ -59,16 +62,24 @@ class DBSessionInterface(SessionInterface):
         # Defensive quote — schema name comes from config, but never trust.
         self._qschema = '"' + auth_schema.replace('"', '""') + '"'
 
+    @contextmanager
+    def _begin(self):
+        from app.services.auth_service import limit_wait
+        with self._db.engine.begin() as conn:
+            limit_wait(conn)
+            yield conn
+
     @staticmethod
     def _new_sid() -> str:
         # 32 bytes = 256 bits of entropy, base64url-encoded.
         return secrets.token_urlsafe(32)
 
-    def _load(self, sid: str) -> tuple[dict, bool]:
+    def _load(self, sid: str) -> tuple[dict, bool | None]:
+        """(data, found); found is None when the store can't be read."""
         # Use a dedicated connection so we don't entangle with the
         # request-scoped db.session transaction.
         try:
-            with self._db.engine.begin() as conn:
+            with self._begin() as conn:
                 row = conn.execute(
                     text(
                         f"SELECT data, expires_at FROM {self._qschema}.app_sessions "
@@ -97,7 +108,7 @@ class DBSessionInterface(SessionInterface):
                 raw = row["data"] or "{}"
         except Exception:
             logger.exception("db-sessions: load query failed")
-            return {}, False
+            return {}, None
 
         try:
             data = json.loads(raw) if isinstance(raw, str) else dict(raw)
@@ -110,13 +121,16 @@ class DBSessionInterface(SessionInterface):
     def open_session(self, app, request):
         cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
         sid = request.cookies.get(cookie_name)
+        ok = False
         if sid and _SID_RE.match(sid):
             data, ok = self._load(sid)
             if ok:
                 return DBSession(data, sid=sid, new=False)
         # Unknown / malformed / expired — mint a fresh sid. We never adopt
         # a client-supplied sid we don't already know (session-fixation defense).
-        return DBSession(sid=self._new_sid(), new=True)
+        fresh = DBSession(sid=self._new_sid(), new=True)
+        fresh.db_down = ok is None
+        return fresh
 
     def save_session(self, app, session, response):
         domain = self.get_cookie_domain(app)
@@ -127,7 +141,7 @@ class DBSessionInterface(SessionInterface):
         if not session:
             if session.modified:
                 try:
-                    with self._db.engine.begin() as conn:
+                    with self._begin() as conn:
                         conn.execute(
                             text(f"DELETE FROM {self._qschema}.app_sessions WHERE sid = :sid"),
                             {"sid": session.sid},
@@ -161,7 +175,7 @@ class DBSessionInterface(SessionInterface):
             f"  expires_at = EXCLUDED.expires_at"
         )
         try:
-            with self._db.engine.begin() as conn:
+            with self._begin() as conn:
                 conn.execute(sql, {
                     "sid": session.sid,
                     "uid": user_id,

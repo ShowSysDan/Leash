@@ -3,7 +3,7 @@
  * The server validates and enforces everything; this only edits the form.
  */
 document.addEventListener('DOMContentLoaded', () => {
-  const { users, implies, groups, layouts } = window.LEASH.access;
+  const { users, implies, groups, layouts, theaterDecides } = window.LEASH.access;
   const $ = id => document.getElementById(id);
   const form = $('ac-form');
   const list = $('ac-users');
@@ -17,8 +17,15 @@ document.addEventListener('DOMContentLoaded', () => {
     none:       ['No access', 'bg-secondary'],
     off:        ['Sign-in off', 'bg-secondary'],
   };
-  // Leash refuses any account without is_app_user, admins included.
+  // Leash refuses any account without is_app_user, admins included. When
+  // 321Theater decides, both flags hold its answer for Leash.
   const badgeOf = u => BADGES[!u.is_app_user ? 'off' : u.is_app_admin ? 'admin' : u.level];
+  const REFUSED = {
+    locked:       'This account is locked in 321Theater',
+    pending:      'This account is waiting for approval in 321Theater',
+    not_app_user: 'This account is not an App User or App Admin in 321Theater',
+    no_access:    'This account is not selected for Leash in 321Theater (Settings → Connected Apps)',
+  };
   const boxes = name => Array.from(form.querySelectorAll(`input[name="${name}"]`));
   const checked = name => boxes(name).filter(b => b.checked).map(b => b.value);
   const setDirty = on => { dirty = on; $('ac-dirty').style.display = on ? '' : 'none'; };
@@ -61,7 +68,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let note = '';
     if (u.deleted) note = 'This account no longer exists in the shared user directory.';
+    else if (!u.is_app_user && theaterDecides) note = `${REFUSED[u.sign_in_reason] || REFUSED.no_access}, so they can't use Leash.`;
     else if (!u.is_app_user) note = 'App access is turned off for this account in the shared directory, so they can\'t use Leash.';
+    else if (u.sign_in_reason === 'must_change_password') note = 'This account has a temporary password. '
+      + 'They can\'t use Leash until they set a new one in 321Theater.';
     else if (u.is_app_admin) note = 'This is an administrator in the shared directory, so they have full control. '
       + 'What you set here only applies if that is taken away.';
     $('ac-note').textContent = note;
