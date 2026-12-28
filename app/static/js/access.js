@@ -17,8 +17,14 @@ document.addEventListener('DOMContentLoaded', () => {
     none:       ['No access', 'bg-secondary'],
     off:        ['Sign-in off', 'bg-secondary'],
   };
-  // Leash refuses any account without is_app_user, admins included.
-  const badgeOf = u => BADGES[!u.is_app_user ? 'off' : u.is_app_admin ? 'admin' : u.level];
+  const SIGN_IN_OFF = {
+    locked:       'This account is locked in 321Theater, so they can\'t use Leash.',
+    pending:      'This account is waiting for approval in 321Theater, so they can\'t use Leash yet.',
+    not_app_user: 'App access is turned off for this account in the shared directory, so they can\'t use Leash.',
+    no_access:    'This account isn\'t selected for Leash in 321Theater (Settings → Connected Apps), so they can\'t use it.',
+  };
+  // An account that can't sign in is refused whatever is set here, admins included.
+  const badgeOf = u => BADGES[!u.can_sign_in ? 'off' : u.is_app_admin ? 'admin' : u.level];
   const boxes = name => Array.from(form.querySelectorAll(`input[name="${name}"]`));
   const checked = name => boxes(name).filter(b => b.checked).map(b => b.value);
   const setDirty = on => { dirty = on; $('ac-dirty').style.display = on ? '' : 'none'; };
@@ -61,7 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let note = '';
     if (u.deleted) note = 'This account no longer exists in the shared user directory.';
-    else if (!u.is_app_user) note = 'App access is turned off for this account in the shared directory, so they can\'t use Leash.';
+    else if (!u.can_sign_in) note = SIGN_IN_OFF[u.sign_in_reason] || SIGN_IN_OFF.no_access;
     else if (u.is_app_admin) note = 'This is an administrator in the shared directory, so they have full control. '
       + 'What you set here only applies if that is taken away.';
     $('ac-note').textContent = note;

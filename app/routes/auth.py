@@ -30,7 +30,7 @@ from flask import (
 from werkzeug.security import check_password_hash
 
 from app.extensions import limiter
-from app.services import access
+from app.services import access, app_access
 from app.services.audit_log import access_denied
 from app.services.auth_service import (
     dummy_password_check,
@@ -38,13 +38,16 @@ from app.services.auth_service import (
     refresh_user_flags,
 )
 from app.services.session_service import rotate_sid
+from app.services.theater_access import AccessUnavailable
 
 auth_bp = Blueprint("auth", __name__)
 logger = logging.getLogger(__name__)
 
 _PUBLIC_ENDPOINTS = frozenset({"auth.login", "auth.login_post", "auth.logout", "static"})
 
-# Access is gated by two independent per-user flags on the shared users table:
+# With APP_ACCESS_ENFORCE on, 321Theater's user manager decides who gets in and
+# who is an administrator: see app/services/app_access.py. Until then,
+# access is gated by two independent per-user flags on the shared users table:
 #   * is_app_user  — the login gate; any account with this set may log in.
 #                    What it may do after that is Leash's own business: see
 #                    app/services/access.py.
@@ -113,7 +116,8 @@ def _populate_session(user: dict) -> None:
     session["ip"] = request.remote_addr
     session["user_agent_hash"] = _ua_hash()
     session["_csrf_token"] = secrets.token_hex(32)
-    session[_VERDICT_KEY] = _verdict(user)
+    if not app_access.enforced():     # the user manager's answer never goes in the session
+        session[_VERDICT_KEY] = _verdict(user)
 
 
 # A session may have been made by a sister app (QSYSRadio, Spot, ...): it has
@@ -139,12 +143,41 @@ class _AuthDBDown(Exception):
     pass
 
 
+# What to tell someone the user manager refuses. Anything else: _NOT_ENABLED.
+_NOT_ENABLED = "Your account does not have access to Leash. Ask an administrator to enable it."
+_REFUSED = {
+    "locked": "Your account is locked. Ask an administrator.",
+    "pending": "Your account is waiting for approval by an administrator.",
+    "must_change_password": "You have a temporary password. Set a new one in 321Theater first, "
+                            "then come back to Leash.",
+}
+
+
+def _denied_link(reason: str | None):
+    """(url, label) of the way back to 321Theater, or None if it isn't configured."""
+    home = current_app.config.get("THEATER_URL")
+    if reason == "must_change_password":
+        url = current_app.config.get("AUTH_FORGOT_PASSWORD_URL") or home
+        return (url, "Set a new password") if url else None
+    return (home, "Back to 321Theater") if home else None
+
+
 def _current_verdict():
     """Leash's verdict for the signed-in user, or None when nobody is signed in.
     Raises _AuthDBDown when the user directory can't be read (fail closed)."""
     uid = session.get("user_id")
     if not uid:
+        if getattr(session, "db_down", False):
+            raise _AuthDBDown()
         return None
+    if app_access.enforced():
+        try:
+            answer = app_access.check(uid)
+        except AccessUnavailable as e:
+            raise _AuthDBDown() from e
+        reason = app_access.refusal(answer)
+        return {"uid": uid, "allowed": reason is None, "admin": answer.is_admin,
+                "must_change_password": answer.must_change_password, "reason": reason}
     v = session.get(_VERDICT_KEY)
     fresh = False
     if isinstance(v, dict) and v.get("uid") == uid:
@@ -182,7 +215,7 @@ def login_required(f):
 
 
 def admin_required(f):
-    """Require the is_app_admin flag; also enforces login via login_required."""
+    """Require an administrator; also enforces login via login_required."""
     @wraps(f)
     def _admin_check(*args, **kwargs):
         if _auth_enabled() and not (g.get("current_user") or {}).get("is_app_admin"):
@@ -217,11 +250,17 @@ def _register_before_request(app) -> None:
                 return jsonify({"error": "Authentication required"}), 401
             return _redirect_to_login()
         if not verdict["allowed"]:
-            logger.warning("auth: %r has no Leash access (is_app_user not set)", session.get("username"))
-            msg = "Your account does not have access to Leash. Ask an administrator to enable it."
+            # Never clear the session or redirect to /login here: it is shared
+            # with the other apps, and /login sends signed-in users back.
+            reason = verdict.get("reason") or "is_app_user not set"
+            logger.warning("auth: %r has no Leash access (%s)", session.get("username"), reason)
+            msg = _REFUSED.get(reason, _NOT_ENABLED)
             if _wants_json():
                 return jsonify({"error": msg}), 403
-            return render_template("login.html", next="", denied=msg), 403
+            return render_template("login.html", next="", denied=msg,
+                                   denied_link=_denied_link(reason)), 403
+        if not app_access.enforced():
+            app_access.report(verdict["uid"], session.get("username"))
 
         g.current_user = {
             "id": session.get("user_id"),
@@ -238,7 +277,8 @@ def _register_before_request(app) -> None:
             msg = "Your account has no access to Leash yet. Ask a Leash administrator to set it up."
             if _wants_json():
                 return jsonify({"error": msg}), 403
-            return render_template("login.html", next="", denied=msg), 403
+            return render_template("login.html", next="", denied=msg,
+                                   denied_link=_denied_link(None)), 403
         # endpoint None = unknown URL; let Flask answer 404/405.
         if request.endpoint and not acc.allows(request.endpoint):
             access_denied(request.endpoint, request.path)
@@ -335,14 +375,27 @@ def login_post():
         logger.warning("auth: bad password for user %r from %s", username, request.remote_addr)
         return fail("Invalid username or password.")
 
-    if not user.get("is_app_user"):
+    # Only after the password: the answer tells which accounts exist.
+    is_admin = bool(user.get("is_app_admin"))
+    if app_access.enforced():
+        try:
+            answer = app_access.check(user["id"], fresh=True)
+        except AccessUnavailable as e:
+            logger.error("auth: no answer from the user manager (%s) — login refused", e)
+            return fail("Sign-in is unavailable. Try again later.", 503)
+        reason = app_access.refusal(answer)
+        if reason:
+            logger.warning("auth: login denied for user %r — %s", username, reason)
+            return fail(_REFUSED.get(reason, _NOT_ENABLED), 403)
+        is_admin = answer.is_admin
+    elif not user.get("is_app_user"):
         logger.warning("auth: login denied for user %r — is_app_user flag not set", username)
         return fail("Your account does not have access to Leash.", 403)
 
     _populate_session(user)
     logger.info(
         "auth: user %r logged in from %s (admin=%s)",
-        username, request.remote_addr, bool(user.get("is_app_admin")),
+        username, request.remote_addr, is_admin,
     )
 
     if next_url and next_url.startswith("/") and not next_url.startswith("//"):

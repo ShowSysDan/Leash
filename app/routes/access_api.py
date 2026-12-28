@@ -58,12 +58,13 @@ def users_payload() -> list[dict]:
     out = []
     for user in list_users():
         profile = profiles.pop(user["id"], None)
-        if user["is_app_user"] or profile:
+        if user["can_sign_in"] or profile:
             out.append({**_user_dict(user, profile), "deleted": False})
     for profile in profiles.values():     # account gone from the shared table
         out.append({**_user_dict({
             "id": profile.user_id, "username": profile.username,
             "display_name": profile.username, "is_app_user": False, "is_app_admin": False,
+            "can_sign_in": False, "sign_in_reason": "unknown",
         }, profile), "deleted": True})
     return out
 

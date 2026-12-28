@@ -72,6 +72,20 @@ class Config:
     # Overridden at runtime by the DB setting AUTH_FORGOT_PASSWORD_URL.
     AUTH_FORGOT_PASSWORD_URL = os.environ.get("AUTH_FORGOT_PASSWORD_URL", "")
 
+    # 321Theater's user manager (Settings → Connected Apps there).
+    # Off: is_app_user / is_app_admin decide who gets in, and Leash logs who the
+    # user manager would refuse. On: the user manager decides. Turn it on only
+    # after Leash's users are selected in 321Theater; see README.
+    APP_ACCESS_ENFORCE = os.environ.get("APP_ACCESS_ENFORCE", "0") in ("1", "true", "True", "yes")
+    # Permanent id. A different key is a different app with no users, which is
+    # what a test copy needs (e.g. leash-test).
+    APP_ACCESS_KEY = os.environ.get("APP_ACCESS_KEY") or "leash"
+    APP_ACCESS_NAME = os.environ.get("APP_ACCESS_NAME") or "Leash"
+    # This Leash's own address, shown in the app list.
+    LEASH_URL = os.environ.get("LEASH_URL", "").strip()
+    # Link back to 321Theater on the "no access" page.
+    THEATER_URL = os.environ.get("THEATER_URL", "").strip()
+
     # Feature flag: PTZ camera support.
     # The cameras feature is currently shelved — set to False so the UI nav,
     # /cameras pages, /api/cameras endpoints, scanner camera detection, and

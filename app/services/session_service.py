@@ -44,6 +44,7 @@ class DBSession(CallbackDict, SessionMixin):
         self.sid = sid
         self.new = new
         self.modified = False
+        self.db_down = False     # the store couldn't be read: not a signed-out visitor
 
 
 class DBSessionInterface(SessionInterface):
@@ -64,7 +65,8 @@ class DBSessionInterface(SessionInterface):
         # 32 bytes = 256 bits of entropy, base64url-encoded.
         return secrets.token_urlsafe(32)
 
-    def _load(self, sid: str) -> tuple[dict, bool]:
+    def _load(self, sid: str) -> tuple[dict, bool | None]:
+        """(data, found). found is None when the database gave no answer."""
         # Use a dedicated connection so we don't entangle with the
         # request-scoped db.session transaction.
         try:
@@ -97,7 +99,7 @@ class DBSessionInterface(SessionInterface):
                 raw = row["data"] or "{}"
         except Exception:
             logger.exception("db-sessions: load query failed")
-            return {}, False
+            return {}, None
 
         try:
             data = json.loads(raw) if isinstance(raw, str) else dict(raw)
@@ -114,6 +116,10 @@ class DBSessionInterface(SessionInterface):
             data, ok = self._load(sid)
             if ok:
                 return DBSession(data, sid=sid, new=False)
+            if ok is None:
+                session = DBSession(sid=self._new_sid(), new=True)
+                session.db_down = True
+                return session
         # Unknown / malformed / expired — mint a fresh sid. We never adopt
         # a client-supplied sid we don't already know (session-fixation defense).
         return DBSession(sid=self._new_sid(), new=True)

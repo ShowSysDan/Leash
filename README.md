@@ -218,6 +218,10 @@ the schema on first startup.
 | `SESSION_COOKIE_SECURE` | `0` | Set to `1` once Leash is on [HTTPS](docs/HTTPS.md) |
 | `TRUSTED_PROXY_IPS` | `127.0.0.1,::1` | HTTPS proxies whose `X-Forwarded-For` is believed, so the login limit counts real clients |
 | `AUTH_DB_SCHEMA` | _(unset)_ | Postgres schema holding the shared `users` table. Set it to require login; leave unset to run with no login screen (dev/SQLite). |
+| `APP_ACCESS_ENFORCE` | `0` | Set to `1` to let [321Theater's user manager](#321theater-user-manager) decide who may open Leash. Select the users there first |
+| `LEASH_URL` | _(unset)_ | This Leash's address (`http://` or `https://`), shown in 321Theater's list of apps |
+| `THEATER_URL` | _(unset)_ | 321Theater's address, linked from the "no access" page |
+| `APP_ACCESS_KEY`, `APP_ACCESS_NAME` | `leash`, `Leash` | Identity in 321Theater's list. Change only for a test copy; a new key starts with no users |
 | `AUTH_FORGOT_PASSWORD_URL` | _(unset)_ | External password-change URL shown on the login page; also settable in the Settings UI |
 
 ---
@@ -226,7 +230,8 @@ the schema on first startup.
 
 Set `AUTH_DB_SCHEMA` to the Postgres schema that holds the shared `users`
 table to require login (leave it unset for an open dev/SQLite instance).
-Access is gated by two independent per-user flags on that table, both
+Until [321Theater's user manager](#321theater-user-manager) is switched on,
+access is gated by two independent per-user flags on that table, both
 `INTEGER 0/1` and read-only from Leash's side (the sibling 321Theater app
 owns writing them):
 
@@ -248,6 +253,46 @@ needs `USAGE` on the schema, `SELECT` on `users`, and `SELECT, INSERT, UPDATE,
 DELETE` on `app_sessions`. Leash only creates `app_sessions` if it doesn't
 exist yet. Updating is `git pull` and a service restart.
 
+### 321Theater user manager
+
+321Theater (3.110.0 or later) keeps a list of connected apps and of who may open
+each one. Leash adds itself to that list when it starts. `APP_ACCESS_ENFORCE`
+sets whether the list decides:
+
+| | `0` (default) | `1` |
+|---|---|---|
+| Who may open Leash | `is_app_user` | App User or App Admin, **and** selected for Leash in 321Theater, and not locked or waiting for approval |
+| Administrators | `is_app_user` and `is_app_admin` | App Admin, and selected for Leash |
+| Temporary password | Shows a reminder | Refused until a new one is set |
+| A change takes effect | Within 5 minutes | Within 30 seconds |
+| User manager doesn't answer | No effect | `503`, nobody gets in |
+
+Either way, what someone can do inside Leash is still set on Leash's own
+[Access page](#user-access): a non-administrator needs both.
+
+To switch over:
+
+1. Give Leash's database role the rights below, then restart Leash.
+2. In 321Theater, open **Settings → Connected Apps → Leash** and select the
+   users. Include the administrators; App Admin alone isn't enough.
+3. Watch the log for a few days. `access refused app=leash ... enforce=False` is
+   someone who gets in now and wouldn't afterwards.
+4. When only the right people are left, set `APP_ACCESS_ENFORCE=1` in `.env` and
+   restart. To go back, set it to `0` and restart.
+
+```sql
+-- Replace leash with your role, and shared with your AUTH_DB_SCHEMA.
+GRANT SELECT ON shared.app_access_check TO leash;
+GRANT SELECT, INSERT, UPDATE ON shared.app_registry TO leash;
+```
+
+Keep the existing rights on `users` and `app_sessions`. Don't give the role
+write rights on `users` or `app_access`.
+
+If Leash isn't in the list, look for `app leash not registered` in the log:
+`UndefinedTable` means 321Theater is too old, `InsufficientPrivilege` means the
+rights are missing, `CheckViolation` means `LEASH_URL` or the key isn't valid.
+
 ---
 
 ## User access
@@ -258,7 +303,7 @@ schema. Leash never writes to the shared `users` table.
 
 | Level | What it means |
 |---|---|
-| **Admin** | `is_app_admin` in the shared directory. Everything, including Access and saving Settings. |
+| **Admin** | App Admin (`is_app_admin`) in the shared directory. Everything, including Access and saving Settings. |
 | **Full operator** | Everything except saving Settings and the Access page. |
 | **Limited** | Only the receivers and actions an admin picked. |
 | **No access** | Can sign in to the sister apps but not Leash. The default for any account nobody has set up. |
@@ -286,7 +331,8 @@ Good to know:
   can reach the devices' network can still find them by scanning it, so keep
   user computers off it.
 - **Changes apply immediately**, to sessions that are already open too.
-  (Changes to the two shared flags take up to 5 minutes, as before.)
+  (Changes made in 321Theater take up to 5 minutes, or 30 seconds with
+  `APP_ACCESS_ENFORCE` on.)
 - **Schedules follow their creator.** A schedule made by a Limited user only
   does what that user may still do when it fires. Take away a receiver and it is
   left out; take away the scheduling right or the account and the schedule is

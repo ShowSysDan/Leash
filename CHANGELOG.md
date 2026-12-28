@@ -6,6 +6,30 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.0] — 2026-12-28
+
+Leash joins 321Theater's user manager. Nobody's access changes until
+`APP_ACCESS_ENFORCE=1` is set; see
+[321Theater user manager](README.md#321theater-user-manager).
+
+### Added
+- Leash registers itself in 321Theater's list of connected apps at startup
+  (needs 321Theater 3.110.0 and two new database grants; without them Leash logs
+  an error and carries on).
+- `APP_ACCESS_ENFORCE`: off by default, when Leash only logs who the user manager
+  would refuse. On, the user manager decides who may open Leash and who is an
+  administrator, at sign-in, on each request and when a Limited user's schedule
+  fires. Locked and unapproved accounts and temporary passwords are refused, and
+  changes apply within 30 seconds instead of 5 minutes.
+- `LEASH_URL`, `THEATER_URL`, `APP_ACCESS_KEY` and `APP_ACCESS_NAME`.
+- The Access page says why an account can't sign in.
+
+### Changed
+- If the session store can't be read, Leash answers 503 instead of showing the
+  login page to someone who is signed in.
+
+---
+
 ## [1.6.0] — 2026-12-23
 
 Per-user access: limit an account to chosen receivers and chosen actions.

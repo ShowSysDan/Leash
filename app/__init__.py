@@ -86,7 +86,7 @@ def _enable_loggers() -> None:
     """Alembic's logging setup switches off every logger that already exists,
     including the audit log. Switch ours back on."""
     for name, log in logging.root.manager.loggerDict.items():
-        if name.split(".")[0] in ("app", "leash") and isinstance(log, logging.Logger):
+        if name.split(".")[0] in ("app", "leash", "theater_access") and isinstance(log, logging.Logger):
             log.disabled = False
 
 
@@ -175,6 +175,9 @@ def create_app(config_name: str = "default") -> Flask:
         existing_install = AppSetting.query.first() is not None
         from app.services.settings_service import load_into_app as _load_settings
         _load_settings(app)
+        # Join 321Theater's list of connected apps (needs AUTH_DB_SCHEMA).
+        from app.services.app_access import init_app as _init_app_access
+        _init_app_access(app)
         from app.services.access import bootstrap as _bootstrap_access
         _bootstrap_access(app, existing_install)
         # Attach syslog handler now that SYSLOG_* settings are in app.config.
