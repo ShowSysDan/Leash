@@ -232,7 +232,7 @@ def list_accounts() -> list[dict]:
         users = list_users()
         safe = _schema(current_app).replace('"', '""')
         answers = {r["user_id"]: r for r in _directory(text(f"""
-            SELECT user_id, can_access, is_admin, reason
+            SELECT user_id, can_access, is_admin, reason, must_change_password
             FROM "{safe}".app_access_check
             WHERE app_key = :key
         """), {"key": current_app.config["APP_ACCESS_KEY"]})}
@@ -241,6 +241,8 @@ def list_accounts() -> list[dict]:
             user["is_app_user"] = row is not None and row["can_access"] == 1
             user["is_app_admin"] = row is not None and row["is_admin"] == 1
             user["sign_in_reason"] = row["reason"] if row is not None else "no_access"
+            if user["is_app_user"] and row["must_change_password"] == 1:
+                user["sign_in_reason"] = "must_change_password"     # let in once it is changed
     except Exception as exc:
         logger.exception("auth_service: failed to list the accounts")
         raise AccessUnavailable("accounts") from exc

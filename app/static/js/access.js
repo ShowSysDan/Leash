@@ -70,6 +70,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (u.deleted) note = 'This account no longer exists in the shared user directory.';
     else if (!u.is_app_user && theaterDecides) note = `${REFUSED[u.sign_in_reason] || REFUSED.no_access}, so they can't use Leash.`;
     else if (!u.is_app_user) note = 'App access is turned off for this account in the shared directory, so they can\'t use Leash.';
+    else if (u.sign_in_reason === 'must_change_password') note = 'This account has a temporary password. '
+      + 'They can\'t use Leash until they set a new one in 321Theater.';
     else if (u.is_app_admin) note = 'This is an administrator in the shared directory, so they have full control. '
       + 'What you set here only applies if that is taken away.';
     $('ac-note').textContent = note;

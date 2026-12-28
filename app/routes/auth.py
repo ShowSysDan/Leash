@@ -353,6 +353,8 @@ def init_auth(app) -> None:
 
 @auth_bp.route("/login", methods=["GET"])
 def login():
+    if enforcing() and getattr(session, "db_down", False):
+        return _DOWN, 503         # a new cookie here would end the shared session
     if session.get("user_id"):
         return redirect(url_for("main.index"))
     if "_csrf_token" not in session:

@@ -284,6 +284,8 @@ def test_database_down_lets_nobody_in(enforced, monkeypatch):
     with c.session_transaction() as s:
         token = s["_csrf_token"]
     break_database(enforced, monkeypatch)
+    r = c.get("/login")
+    assert r.status_code == 503 and "Set-Cookie" not in r.headers        # keeps the shared session
     assert c.get("/").status_code == 503 and c.get("/api/receivers").status_code == 503
     r = c.post("/login", data={"username": "admin", "password": "pw", "csrf_token": token})
     assert r.status_code == 503
@@ -325,6 +327,9 @@ def test_access_page_lists_who_321theater_lets_in(enforced):
     assert b"theaterDecides: true" in c.get("/access").data
     reason = {u["username"]: u["sign_in_reason"] for u in c.get("/api/access/users").json}
     assert reason == {"admin": "ok", "off": "ok", "old": "no_access"}
+    sql(f"UPDATE shared.users SET must_change_password = 1 WHERE id = {OFF}")
+    off = next(u for u in c.get("/api/access/users").json if u["username"] == "off")
+    assert off["is_app_user"] and off["sign_in_reason"] == "must_change_password"
     assert c.put(f"/api/access/users/{LIM}", json={"level": "full"}).json["is_app_user"] is False
 
 
