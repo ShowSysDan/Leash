@@ -181,6 +181,18 @@ def access_denied(endpoint: str, path: str) -> None:
     _log.warning("ACCESS_DENIED endpoint=%s path=%r actor=%s", endpoint, path, _actor())
 
 
+def app_access(event: str, enforce: bool, **fields) -> None:
+    """What app_access.py reports about 321Theater's answers."""
+    if event == "access_mode":
+        level = logging.INFO
+    elif enforce and event in ("access_unavailable", "access_not_registered"):
+        level = logging.ERROR
+    else:
+        level = logging.WARNING
+    _log.log(level, "%s %s actor=%s", event.upper(),
+             " ".join(f"{k}={str(v)[:400]!r}" for k, v in fields.items()), _actor())
+
+
 def access_changed(user_id: int, username: str, before: str, after: str) -> None:
     _log.warning("ACCESS_CHANGED user=%r user_id=%d from=[%s] to=[%s] actor=%s",
                  username, user_id, before, after, _actor())

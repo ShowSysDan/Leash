@@ -163,6 +163,7 @@ window.LEASH = window.LEASH || {};
 window.LEASH.access = {
   users:   {{ users | tojson }},
   implies: {{ implies | tojson }},
+  theaterDecides: {{ theater_decides | tojson }},
   // Which receivers each group / layout brings along, for the running total.
   groups:  { {% for x in groups %}"{{ x.id }}": {{ x.receivers | map(attribute='id') | list | tojson }},{% endfor %} },
   layouts: { {% for x in layouts %}"{{ x.id }}": {{ x.positions | map(attribute='receiver_id') | list | tojson }},{% endfor %} },

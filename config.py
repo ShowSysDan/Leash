@@ -68,23 +68,20 @@ class Config:
     # Set to the Postgres schema name where the shared users table lives.
     # Leave empty to disable authentication (dev/SQLite mode).
     AUTH_DB_SCHEMA = os.environ.get("AUTH_DB_SCHEMA", "")
+    # Who decides who gets in: 0 = the is_app_user / is_app_admin flags, and the
+    # log says what 321Theater would answer; 1 = 321Theater's Connected Apps.
+    APP_ACCESS_ENFORCE = os.environ.get("APP_ACCESS_ENFORCE", "")
+    # Leash's own address, shown in 321Theater's app list. Optional.
+    APP_URL = os.environ.get("APP_URL", "")
+    # Leash's permanent id in 321Theater, and the name shown there. Change them
+    # only for a test copy: a new key is a new app with no users.
+    APP_ACCESS_KEY = os.environ.get("APP_ACCESS_KEY", "").strip() or "leash"
+    APP_ACCESS_NAME = os.environ.get("APP_ACCESS_NAME", "").strip() or "Leash"
+    # 321Theater's address, linked from the "no access" page. Optional.
+    THEATER_URL = os.environ.get("THEATER_URL", "").strip()
     # URL of the external auth app shown on login page and in password-change warnings.
     # Overridden at runtime by the DB setting AUTH_FORGOT_PASSWORD_URL.
     AUTH_FORGOT_PASSWORD_URL = os.environ.get("AUTH_FORGOT_PASSWORD_URL", "")
-
-    # 321Theater's user manager (Settings → Connected Apps there).
-    # Off: is_app_user / is_app_admin decide who gets in, and Leash logs who the
-    # user manager would refuse. On: the user manager decides. Turn it on only
-    # after Leash's users are selected in 321Theater; see README.
-    APP_ACCESS_ENFORCE = os.environ.get("APP_ACCESS_ENFORCE", "0") in ("1", "true", "True", "yes")
-    # Permanent id. A different key is a different app with no users, which is
-    # what a test copy needs (e.g. leash-test).
-    APP_ACCESS_KEY = os.environ.get("APP_ACCESS_KEY") or "leash"
-    APP_ACCESS_NAME = os.environ.get("APP_ACCESS_NAME") or "Leash"
-    # This Leash's own address, shown in the app list.
-    LEASH_URL = os.environ.get("LEASH_URL", "").strip()
-    # Link back to 321Theater on the "no access" page.
-    THEATER_URL = os.environ.get("THEATER_URL", "").strip()
 
     # Feature flag: PTZ camera support.
     # The cameras feature is currently shelved — set to False so the UI nav,

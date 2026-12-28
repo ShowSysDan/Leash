@@ -30,24 +30,29 @@ from flask import (
 from werkzeug.security import check_password_hash
 
 from app.extensions import limiter
-from app.services import access, app_access
+from app.services import access
 from app.services.audit_log import access_denied
 from app.services.auth_service import (
+    AccessUnavailable,
     dummy_password_check,
+    enforcing,
     get_user_by_username,
     refresh_user_flags,
+    theater_answer,
 )
 from app.services.session_service import rotate_sid
-from app.services.theater_access import AccessUnavailable
 
 auth_bp = Blueprint("auth", __name__)
 logger = logging.getLogger(__name__)
 
 _PUBLIC_ENDPOINTS = frozenset({"auth.login", "auth.login_post", "auth.logout", "static"})
 
-# With APP_ACCESS_ENFORCE on, 321Theater's user manager decides who gets in and
-# who is an administrator: see app/services/app_access.py. Until then,
-# access is gated by two independent per-user flags on the shared users table:
+# With APP_ACCESS_ENFORCE=1, 321Theater's answer for Leash decides who gets in
+# and who is an administrator (theater_answer(), asked on every request and never
+# kept in the session). "is_app_user" / "is_app_admin" in g.current_user are then
+# that answer.
+#
+# Otherwise access is gated by two independent per-user flags on the shared users table:
 #   * is_app_user  — the login gate; any account with this set may log in.
 #                    What it may do after that is Leash's own business: see
 #                    app/services/access.py.
@@ -116,8 +121,7 @@ def _populate_session(user: dict) -> None:
     session["ip"] = request.remote_addr
     session["user_agent_hash"] = _ua_hash()
     session["_csrf_token"] = secrets.token_hex(32)
-    if not app_access.enforced():     # the user manager's answer never goes in the session
-        session[_VERDICT_KEY] = _verdict(user)
+    session[_VERDICT_KEY] = _verdict(user)
 
 
 # A session may have been made by a sister app (QSYSRadio, Spot, ...): it has
@@ -139,45 +143,47 @@ def _verdict(user: dict) -> dict:
     }
 
 
+_DOWN = "Sign-in is unavailable: Leash cannot read the user directory."
+_NO_ACCESS = "Your account does not have access to Leash. Ask an administrator to enable it."
+_CHANGE_PASSWORD = "Your password must be changed. Set a new one in 321Theater first, then come back."
+# 321Theater's reasons that have their own message. Anything else: _NO_ACCESS.
+_REFUSED = {
+    "locked": "Your account is locked. Ask an administrator.",
+    "pending": "Your account is waiting for approval by an administrator.",
+    "must_change_password": _CHANGE_PASSWORD,
+}
+
+
 class _AuthDBDown(Exception):
     pass
 
 
-# What to tell someone the user manager refuses. Anything else: _NOT_ENABLED.
-_NOT_ENABLED = "Your account does not have access to Leash. Ask an administrator to enable it."
-_REFUSED = {
-    "locked": "Your account is locked. Ask an administrator.",
-    "pending": "Your account is waiting for approval by an administrator.",
-    "must_change_password": "You have a temporary password. Set a new one in 321Theater first, "
-                            "then come back to Leash.",
-}
-
-
-def _denied_link(reason: str | None):
-    """(url, label) of the way back to 321Theater, or None if it isn't configured."""
-    home = current_app.config.get("THEATER_URL")
-    if reason == "must_change_password":
-        url = current_app.config.get("AUTH_FORGOT_PASSWORD_URL") or home
-        return (url, "Set a new password") if url else None
-    return (home, "Back to 321Theater") if home else None
-
-
 def _current_verdict():
-    """Leash's verdict for the signed-in user, or None when nobody is signed in.
+    """Who is signed in and may they use Leash, or None when nobody is signed in.
+    Raises _AuthDBDown when that can't be read (fail closed)."""
+    if enforcing() and getattr(session, "db_down", False):
+        raise _AuthDBDown()
+    verdict = _flag_verdict()
+    if verdict is None or not (enforcing() or verdict["allowed"]):
+        return verdict
+    try:
+        answer = theater_answer(verdict["uid"], session.get("username") or "", old_admin=verdict["admin"])
+    except AccessUnavailable:
+        raise _AuthDBDown()
+    if answer is None:
+        return verdict
+    # A copy: the answer must not end up in the session.
+    return {**verdict, "allowed": answer.allowed, "admin": answer.is_admin,
+            "must_change_password": answer.reason == "must_change_password",
+            "reason": answer.reason}
+
+
+def _flag_verdict():
+    """The verdict of the is_app_* flags, or None when nobody is signed in.
     Raises _AuthDBDown when the user directory can't be read (fail closed)."""
     uid = session.get("user_id")
     if not uid:
-        if getattr(session, "db_down", False):
-            raise _AuthDBDown()
         return None
-    if app_access.enforced():
-        try:
-            answer = app_access.check(uid)
-        except AccessUnavailable as e:
-            raise _AuthDBDown() from e
-        reason = app_access.refusal(answer)
-        return {"uid": uid, "allowed": reason is None, "admin": answer.is_admin,
-                "must_change_password": answer.must_change_password, "reason": reason}
     v = session.get(_VERDICT_KEY)
     fresh = False
     if isinstance(v, dict) and v.get("uid") == uid:
@@ -215,7 +221,7 @@ def login_required(f):
 
 
 def admin_required(f):
-    """Require an administrator; also enforces login via login_required."""
+    """Require the is_app_admin flag; also enforces login via login_required."""
     @wraps(f)
     def _admin_check(*args, **kwargs):
         if _auth_enabled() and not (g.get("current_user") or {}).get("is_app_admin"):
@@ -238,29 +244,27 @@ def _register_before_request(app) -> None:
         if not _auth_enabled() or _is_public_endpoint():
             return None
 
+        change_password = False
         try:
             verdict = _current_verdict()
         except _AuthDBDown:
             logger.error("auth: user directory unreachable — refusing %s", request.path)
             if _wants_json():
                 return jsonify({"error": "Sign-in unavailable"}), 503
-            return "Sign-in is unavailable: Leash cannot read the user directory.", 503
+            return _DOWN, 503
         if verdict is None:
             if request.is_json:
                 return jsonify({"error": "Authentication required"}), 401
             return _redirect_to_login()
         if not verdict["allowed"]:
-            # Never clear the session or redirect to /login here: it is shared
-            # with the other apps, and /login sends signed-in users back.
-            reason = verdict.get("reason") or "is_app_user not set"
-            logger.warning("auth: %r has no Leash access (%s)", session.get("username"), reason)
-            msg = _REFUSED.get(reason, _NOT_ENABLED)
+            msg = _REFUSED.get(verdict.get("reason"), _NO_ACCESS)
+            if not enforcing():           # otherwise ACCESS_REFUSED is in the audit log
+                logger.warning("auth: %r has no Leash access (is_app_user not set)", session.get("username"))
+            else:
+                change_password = verdict["must_change_password"]
             if _wants_json():
                 return jsonify({"error": msg}), 403
-            return render_template("login.html", next="", denied=msg,
-                                   denied_link=_denied_link(reason)), 403
-        if not app_access.enforced():
-            app_access.report(verdict["uid"], session.get("username"))
+            return render_template("login.html", next="", denied=msg, change_password=change_password), 403
 
         g.current_user = {
             "id": session.get("user_id"),
@@ -277,8 +281,7 @@ def _register_before_request(app) -> None:
             msg = "Your account has no access to Leash yet. Ask a Leash administrator to set it up."
             if _wants_json():
                 return jsonify({"error": msg}), 403
-            return render_template("login.html", next="", denied=msg,
-                                   denied_link=_denied_link(None)), 403
+            return render_template("login.html", next="", denied=msg), 403
         # endpoint None = unknown URL; let Flask answer 404/405.
         if request.endpoint and not acc.allows(request.endpoint):
             access_denied(request.endpoint, request.path)
@@ -292,6 +295,8 @@ def _register_before_request(app) -> None:
     def _csrf_check():
         # 1) Login form: explicit double-submit token check.
         if request.method == "POST" and (request.endpoint or "") == "auth.login_post":
+            if enforcing() and getattr(session, "db_down", False):
+                return _DOWN, 503
             token = request.form.get("csrf_token", "")
             expected = session.get("_csrf_token", "")
             if not expected or not secrets.compare_digest(token, expected):
@@ -329,11 +334,16 @@ def _register_before_request(app) -> None:
             "current_user": g.get("current_user") or {},
             "access": access.current(),
             "auth_enabled": _auth_enabled(),
+            "theater_url": current_app.config.get("THEATER_URL", ""),
             "auth_forgot_url": current_app.config.get("AUTH_FORGOT_PASSWORD_URL", ""),
         }
 
 
 def init_auth(app) -> None:
+    @app.errorhandler(AccessUnavailable)
+    def _no_answer(_exc):
+        return (jsonify({"error": "Sign-in unavailable"}) if _wants_json() else _DOWN), 503
+
     _register_before_request(app)
 
 
@@ -364,7 +374,10 @@ def login_post():
     if not username or not password:
         return fail("Username and password are required.", 400)
 
-    user = get_user_by_username(username)
+    try:
+        user = get_user_by_username(username)
+    except AccessUnavailable:             # only when 321Theater decides
+        return fail(_DOWN, 503)
 
     if user is None:
         dummy_password_check()
@@ -375,22 +388,20 @@ def login_post():
         logger.warning("auth: bad password for user %r from %s", username, request.remote_addr)
         return fail("Invalid username or password.")
 
-    # Only after the password: the answer tells which accounts exist.
     is_admin = bool(user.get("is_app_admin"))
-    if app_access.enforced():
+    if enforcing():
         try:
-            answer = app_access.check(user["id"], fresh=True)
-        except AccessUnavailable as e:
-            logger.error("auth: no answer from the user manager (%s) — login refused", e)
-            return fail("Sign-in is unavailable. Try again later.", 503)
-        reason = app_access.refusal(answer)
-        if reason:
-            logger.warning("auth: login denied for user %r — %s", username, reason)
-            return fail(_REFUSED.get(reason, _NOT_ENABLED), 403)
+            answer = theater_answer(user["id"], username, fresh=True)
+        except AccessUnavailable:
+            return fail(_DOWN, 503)
+        if not answer.allowed:
+            return fail(_REFUSED.get(answer.reason, _NO_ACCESS), 403)
         is_admin = answer.is_admin
     elif not user.get("is_app_user"):
         logger.warning("auth: login denied for user %r — is_app_user flag not set", username)
         return fail("Your account does not have access to Leash.", 403)
+    else:
+        theater_answer(user["id"], username, old_admin=is_admin)     # only for the log
 
     _populate_session(user)
     logger.info(

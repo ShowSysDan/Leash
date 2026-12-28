@@ -18,26 +18,6 @@ ADMIN, OLD, LIM, NEW, OFF = 1, 2, 3, 4, 5     # shared user ids
 SCHED = {"name": "x", "time_of_day": "10:00", "days_of_week": "0", "snapshot_id": 2}
 PW = generate_password_hash("pw", method="pbkdf2:sha256:1")
 
-# Stand-in for what 321Theater 3.110 makes (APP_ACCESS_GUIDE.md, section 2).
-USER_MANAGER = """
-ALTER TABLE shared.users ADD locked int DEFAULT 0, ADD pending int DEFAULT 0;
-CREATE TABLE shared.app_registry (
-    app_key text PRIMARY KEY CHECK (app_key ~ '^[a-z][a-z0-9_-]{1,39}$'), name text NOT NULL,
-    description text, url text CHECK (url = '' OR url ~ '^https?://'), version text,
-    registered_at timestamp DEFAULT CURRENT_TIMESTAMP, last_seen_at timestamp DEFAULT CURRENT_TIMESTAMP);
-CREATE TABLE shared.app_access (app_key text REFERENCES shared.app_registry ON DELETE CASCADE,
-    user_id int REFERENCES shared.users ON DELETE CASCADE, PRIMARY KEY (app_key, user_id));
-CREATE VIEW shared.app_access_check AS
-SELECT app_key, user_id, (reason = 'ok')::int AS can_access,
-       (reason = 'ok' AND is_app_admin = 1)::int AS is_admin, reason, must_change_password
-FROM (SELECT r.app_key, u.id AS user_id, u.is_app_admin, u.must_change_password,
-             CASE WHEN u.locked = 1 THEN 'locked' WHEN u.pending = 1 THEN 'pending'
-                  WHEN u.is_app_user = 0 AND u.is_app_admin = 0 THEN 'not_app_user'
-                  WHEN a.user_id IS NULL THEN 'no_access' ELSE 'ok' END AS reason
-      FROM shared.app_registry r CROSS JOIN shared.users u
-      LEFT JOIN shared.app_access a ON a.app_key = r.app_key AND a.user_id = u.id) x;
-"""
-
 
 def _reset_schemas():
     engine = create_engine(URL)
@@ -51,7 +31,6 @@ def _reset_schemas():
                        "CREATE TABLE shared.app_sessions (sid text primary key, user_id int,"
                        " data text not null, created_at timestamp default clock_timestamp(),"
                        " last_seen timestamp, expires_at timestamp not null)"))
-        c.execute(text(USER_MANAGER))
         for uid, name, user, admin in ((ADMIN, "admin", 1, 1), (OLD, "old", 1, 0),
                                        (LIM, "lim", 1, 0), (NEW, "new", 1, 0), (OFF, "off", 0, 0)):
             c.execute(text("INSERT INTO shared.users (id, username, password_hash, is_app_user, is_app_admin)"

@@ -5,7 +5,9 @@ Accounts live in the shared users table (read-only for Leash). What each
 account may do *inside Leash* is stored here, in Leash's own schema, keyed by
 the shared user id (AccessProfile). Levels:
 
-  admin       App Admin in 321Theater. Everything, plus the Access page.
+  admin       An administrator according to the shared directory (321Theater's
+              answer, or is_app_admin; see auth_service.py). Everything, plus
+              this page.
   full        Everything except the admin-only pages.
   restricted  Only the receivers / groups / layouts an admin granted, and only
               the capabilities an admin ticked. Shown as "Limited" in the UI.
@@ -291,22 +293,22 @@ def for_owner(owner_user_id: int | None) -> Access:
     the user could still do today: losing a receiver, the scheduling right or
     the account itself stops the schedule from touching it.
     """
-    from app.services import app_access
-    from app.services.auth_service import refresh_user_flags
+    from app.services.auth_service import enforcing, refresh_user_flags, theater_answer
 
     if owner_user_id is None or not auth_enabled():
         return FULL_ACCESS
-    if app_access.enforced():
-        # Raises when there is no answer. A temporary password keeps the person
-        # out, but doesn't stop what they already scheduled.
-        answer = app_access.check(owner_user_id, fresh=True)
-        allowed, is_admin = answer.allowed, answer.is_admin
+    who = "(schedule owner)"
+    if enforcing():
+        answer = theater_answer(owner_user_id, who, fresh=True)
+        if not answer.allowed:
+            return NO_ACCESS
+        is_admin = answer.is_admin
     else:
         flags = refresh_user_flags(owner_user_id, raise_on_error=True)
-        allowed = bool(flags and flags["is_app_user"])
-        is_admin = bool(flags and flags["is_app_admin"])
-    if not allowed:
-        return NO_ACCESS
+        if not flags or not flags["is_app_user"]:
+            return NO_ACCESS
+        is_admin = flags["is_app_admin"]
+        theater_answer(owner_user_id, who, old_admin=is_admin)     # only for the log
     acc = load(owner_user_id, is_admin)
     return acc if acc.can("schedules_create") else NO_ACCESS
 

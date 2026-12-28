@@ -15,7 +15,8 @@ PUT    /api/access/users/<id>     replace its access:
 DELETE /api/access/users/<id>     forget its access (same as no access)
 
 Accounts themselves (names, passwords, is_app_user, is_app_admin) belong to the
-shared users table and are never written here.
+shared users table and are never written here. With APP_ACCESS_ENFORCE=1 the two
+flags in the replies are 321Theater's answer for Leash (list_accounts()).
 """
 from datetime import datetime
 
@@ -31,7 +32,7 @@ from app.models import (
 from app.routes._helpers import admin_required, err as _err
 from app.services import access
 from app.services.audit_log import access_changed
-from app.services.auth_service import list_users
+from app.services.auth_service import list_accounts
 
 access_api_bp = Blueprint("access_api", __name__)
 
@@ -56,15 +57,14 @@ def users_payload() -> list[dict]:
     profiles = {p.user_id: p for p in AccessProfile.query.filter(
         AccessProfile.user_id != access.MARKER_USER_ID)}
     out = []
-    for user in list_users():
+    for user in list_accounts():
         profile = profiles.pop(user["id"], None)
-        if user["can_sign_in"] or profile:
+        if user["is_app_user"] or profile:
             out.append({**_user_dict(user, profile), "deleted": False})
     for profile in profiles.values():     # account gone from the shared table
         out.append({**_user_dict({
             "id": profile.user_id, "username": profile.username,
             "display_name": profile.username, "is_app_user": False, "is_app_admin": False,
-            "can_sign_in": False, "sign_in_reason": "unknown",
         }, profile), "deleted": True})
     return out
 
@@ -115,7 +115,7 @@ def get_access(user_id: int):
 @access_api_bp.route("/access/users/<int:user_id>", methods=["PUT"])
 @admin_required
 def set_access(user_id: int):
-    user = next((u for u in list_users() if u["id"] == user_id), None)
+    user = next((u for u in list_accounts() if u["id"] == user_id), None)
     if user is None:
         return _err("Unknown user", 404)
 

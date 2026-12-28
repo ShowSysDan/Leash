@@ -4,6 +4,7 @@ from app.models import NDIReceiver, NDISource, PTZCamera, ProjectCue, ReceiverGr
 from app.routes._helpers import admin_required
 from app.routes.access_api import users_payload
 from app.services import access
+from app.services.auth_service import enforcing
 from app.services.settings_service import SETTINGS_SCHEMA, all_settings_dicts
 
 main_bp = Blueprint("main", __name__)
@@ -181,5 +182,6 @@ def access_control():
         receivers=NDIReceiver.query.order_by(NDIReceiver.index).all(),
         groups=ReceiverGroup.query.order_by(ReceiverGroup.name).all(),
         layouts=Layout.query.order_by(Layout.sort_order, Layout.name).all(),
+        theater_decides=enforcing(),
         api_key_missing=not current_app.config.get("API_KEY"),
     )

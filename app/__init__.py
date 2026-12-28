@@ -114,6 +114,8 @@ def create_app(config_name: str = "default") -> Flask:
     from app.services.proxy import TrustedProxyFix
     app.wsgi_app = TrustedProxyFix(app.wsgi_app, app.config["TRUSTED_PROXY_IPS"])
 
+    from app.services.auth_service import limit_connect_wait
+    limit_connect_wait(app)
     db.init_app(app)
     migrate.init_app(app, db)
     limiter.init_app(app)
@@ -175,14 +177,14 @@ def create_app(config_name: str = "default") -> Flask:
         existing_install = AppSetting.query.first() is not None
         from app.services.settings_service import load_into_app as _load_settings
         _load_settings(app)
-        # Join 321Theater's list of connected apps (needs AUTH_DB_SCHEMA).
-        from app.services.app_access import init_app as _init_app_access
-        _init_app_access(app)
         from app.services.access import bootstrap as _bootstrap_access
         _bootstrap_access(app, existing_install)
         # Attach syslog handler now that SYSLOG_* settings are in app.config.
         from app.services.syslog_service import apply_syslog_config
         apply_syslog_config(app)
+        # After syslog, so that its first lines get there.
+        from app.services.auth_service import init_app_access
+        init_app_access(app)
 
     # Start the background scheduler — only in the real worker process, not
     # Flask's reloader monitor parent (which never serves requests).
